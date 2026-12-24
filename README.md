@@ -1,0 +1,74 @@
+<div align="center">
+
+# KAIWERK
+
+**A Windows app that shows a container terminal in 3D and suggests where each container should go.**
+
+![Status](https://img.shields.io/badge/status-planned-6b7280?style=flat-square)
+![Platform](https://img.shields.io/badge/platform-Windows%2011-1c1d21?style=flat-square)
+![Core](https://img.shields.io/badge/core-Rust-1c1d21?style=flat-square)
+![UI](https://img.shields.io/badge/UI-Tauri%202%20%2B%20React%20%2B%20Three.js-1c1d21?style=flat-square)
+
+</div>
+
+---
+
+## Why KAIWERK?
+
+Containers in a yard are stacked. When the container you need stands below others, a crane has to move
+those first. These extra moves cost time and energy and earn nothing.
+
+KAIWERK is built for the control room of a container terminal. It shows the yard in 3D and is planned to
+suggest storage positions that avoid extra moves, with a reason for every suggestion. A person decides.
+
+> KAIWERK works with an invented terminal and simulated data. It is a portfolio project, is not
+> connected to a real port and does not control machines.
+
+## Key ideas
+
+| | |
+|---|---|
+| **See the yard** | An interactive 3D model in white, grey and black. Color marks only what matters. *(planned)* |
+| **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
+| **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
+| **Local first** | Simulation and planning run on your computer, without an external AI service. *(planned)* |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  core["Rust core<br/>terminal model"] --> shell["Tauri 2 shell"]
+  shell --> ui["React interface"]
+  ui --> scene["Three.js scene"]
+```
+
+## Tech stack
+
+| Part | Technology |
+|---|---|
+| Core | Rust |
+| Desktop shell | Tauri 2 |
+| Interface | React, TypeScript, Vite |
+| 3D | Three.js |
+
+## Roadmap
+
+- [ ] Sprint 1: explore the terminal in 3D
+- [ ] Sprint 2: play a simulated day with ships, trucks and cranes
+- [ ] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
+- [ ] Sprint 4: learn pickup times
+- [ ] Sprint 5: crane maintenance
+- [ ] Sprint 6: energy optimization
+- [ ] Sprint 7: load other terminals from a file
+
+## Getting started
+
+There is nothing to install yet. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md).
+
+## License
+
+Free to use, no redistribution or modified versions. See [LICENSE](LICENSE).
+
+## Author
+
+[@the1leon98](https://github.com/the1leon98)
