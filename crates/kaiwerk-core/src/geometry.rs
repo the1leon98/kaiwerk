@@ -34,12 +34,12 @@ pub const CRANE_TRACK: [f64; 2] = [120.0, 425.0];
 pub const LOAD_HEIGHT: f64 = 1.4;
 /// The quay reaches from `-QUAY_HALF` to `QUAY_HALF`.
 pub const QUAY_HALF: f64 = 760.0;
-/// Trucks and trains leave the picture at this distance.
+/// Trains and ships leave the picture beyond this distance.
 pub const FAR: f64 = 1100.0;
 /// Middle of the blocks from south to north, taken from the map of Altenwerder.
 ///
 /// Contains information from OpenStreetMap, available under the Open Database License, see
-/// `data/README.md`.
+/// `apps/desktop/src/data/README.md`.
 pub const BLOCK_CENTERS: [f64; 26] = [
     696.1, 654.0, 611.9, 570.2, 528.3, 486.2, 444.4, 402.4, 360.4, 318.4, 276.6, 234.2, 192.4,
     149.9, 108.5, 66.3, 2.1, -39.8, -81.9, -123.9, -166.1, -207.6, -249.6, -292.3, -335.1, -375.8,
@@ -57,6 +57,9 @@ pub const LANES_IN: [f64; 3] = [-459.0, -469.0, -479.0];
 pub const LANES_OUT: [f64; 2] = [-417.0, -427.0];
 /// Public road to the terminal, inbound and outbound.
 pub const PUBLIC_ROAD: [f64; 2] = [245.0, 238.0];
+/// It bends at the first `x` of a lane. Trucks appear and disappear at the second one.
+pub const PUBLIC_WAY: [[f64; 2]; 2] = [[-690.8, -839.5], [-696.7, -846.6]];
+pub const PUBLIC_END: f64 = 1060.0;
 /// Trucks pass the pre-gate on this loop: down, around and up again.
 pub const PREGATE_LOOP: [f64; 2] = [-560.0, -536.0];
 pub const PREGATE: f64 = 655.0;
@@ -79,9 +82,9 @@ pub const WAREHOUSE_DOORS: [f64; 8] = [-96.0, -84.0, -72.0, -60.0, -48.0, -36.0,
 pub const WAREHOUSE_DOCK: f64 = 730.0;
 /// Walls of the warehouse along `x` and `z`. It is a part of the northern logistics hall.
 pub const WAREHOUSE: [f64; 4] = [-108.0, 6.0, 620.0, 722.5];
-/// Way to the warehouse around the closed end of the railway: along `x` at the end of the
-/// tracks, along `z` behind them, between the two halls and behind the hall.
-pub const AROUND_RAIL: f64 = 607.5;
+/// Way to the warehouse around the closed end of the railway: two roads across at the end of the
+/// tracks as `x`, one behind them as `z`, between the two halls and behind the hall.
+pub const AROUND_RAIL: [f64; 2] = [607.5, 651.5];
 pub const BEHIND_RAIL: f64 = 591.0;
 pub const BETWEEN_HALLS: f64 = 27.0;
 pub const BEHIND_HALL: f64 = 757.0;
@@ -133,6 +136,8 @@ pub struct Geometry {
     pub lanes_in: [f64; 3],
     pub lanes_out: [f64; 2],
     pub public_road: [f64; 2],
+    pub public_way: [[f64; 2]; 2],
+    pub public_end: f64,
     pub pregate_loop: [f64; 2],
     pub pregate: f64,
     pub forecourt: f64,
@@ -145,7 +150,7 @@ pub struct Geometry {
     pub warehouse: [f64; 4],
     pub warehouse_doors: [f64; 8],
     pub warehouse_dock: f64,
-    pub around_rail: f64,
+    pub around_rail: [f64; 2],
     pub behind_rail: f64,
     pub between_halls: f64,
     pub behind_hall: f64,
@@ -199,6 +204,8 @@ impl Geometry {
             lanes_in: LANES_IN,
             lanes_out: LANES_OUT,
             public_road: PUBLIC_ROAD,
+            public_way: PUBLIC_WAY,
+            public_end: PUBLIC_END,
             pregate_loop: PREGATE_LOOP,
             pregate: PREGATE,
             forecourt: FORECOURT,

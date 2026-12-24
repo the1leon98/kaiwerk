@@ -6,9 +6,9 @@
 use super::traffic::{AXLES, Build, Route};
 use crate::angle::Angle;
 use crate::geometry::{
-    AROUND_RAIL, BEHIND_HALL, BEHIND_RAIL, BETWEEN_HALLS, DRIVE_LANES, FAR, FORECOURT, GATES, LANE,
-    LANES_IN, LANES_OUT, PREGATE, PREGATE_LOOP, PUBLIC_ROAD, QUAY_LANE, RAIL_LANE, ROAD, SCANNER,
-    SCANNER_LANE, TURNING_BAY, WAREHOUSE,
+    AROUND_RAIL, BEHIND_HALL, BEHIND_RAIL, BETWEEN_HALLS, DRIVE_LANES, FORECOURT, GATES, LANE,
+    LANES_IN, LANES_OUT, PREGATE, PREGATE_LOOP, PUBLIC_END, PUBLIC_ROAD, PUBLIC_WAY, Point,
+    QUAY_LANE, RAIL_LANE, ROAD, SCANNER, SCANNER_LANE, TURNING_BAY, WAREHOUSE,
 };
 
 const TRUCK: f64 = Build::Truck.radius();
@@ -126,10 +126,21 @@ fn from_rail(x: f64, to: At) -> Route {
 
 /// Around the closed end of the railway and between the two halls to the doors at the back.
 fn to_warehouse(from: At, to: At) -> Route {
-    let mut way = out(from, 1.0);
+    // From the last blocks in the south, the first of the two roads is behind the truck or too
+    // near for its two corners.
+    let room = 2.0 * TRUCK;
+    let near = AROUND_RAIL[0] - LANE;
+    let (direction, column) = if from.0 + room <= near {
+        (1.0, near)
+    } else if from.0 - room >= near {
+        (-1.0, near)
+    } else {
+        (1.0, AROUND_RAIL[1] - LANE)
+    };
+    let mut way = out(from, direction);
     way.extend([
-        (AROUND_RAIL - LANE, SOUTHBOUND),
-        (AROUND_RAIL - LANE, BEHIND_RAIL - LANE),
+        (column, lane(direction)),
+        (column, BEHIND_RAIL - LANE),
         (BETWEEN_HALLS - LANE, BEHIND_RAIL - LANE),
         (BETWEEN_HALLS - LANE, BEHIND_HALL - LANE),
     ]);
@@ -137,16 +148,17 @@ fn to_warehouse(from: At, to: At) -> Route {
 }
 
 fn from_warehouse(from: At, to: At) -> Route {
+    let column = AROUND_RAIL[0] + LANE;
+    let direction = if to.0 >= column { 1.0 } else { -1.0 };
     let way = vec![
         axles(from),
         (from.0, BEHIND_HALL + LANE),
         (BETWEEN_HALLS + LANE, BEHIND_HALL + LANE),
         (BETWEEN_HALLS + LANE, BEHIND_RAIL + LANE),
-        (AROUND_RAIL + LANE, BEHIND_RAIL + LANE),
-        (AROUND_RAIL + LANE, NORTHBOUND),
+        (column, BEHIND_RAIL + LANE),
+        (column, lane(direction)),
     ];
-    // From the last blocks in the south, the road is behind the truck.
-    Route::new(back_in(way, -1.0, NORTHBOUND, to))
+    Route::new(back_in(way, direction, lane(direction), to))
 }
 
 /// The tunnel is entered from the south. Trucks from places next to it or north of it first
@@ -183,11 +195,24 @@ pub fn from_scanner(to: At) -> Route {
     Route::new(back_in(way, -1.0, SCANNER_LANE, to))
 }
 
+/// Place and heading of a truck that appears on the public road.
+pub fn appear() -> (Point, f64) {
+    let [near, far] = PUBLIC_WAY[0];
+    let heading = (near - far).direction(PUBLIC_ROAD[0] - PUBLIC_END);
+    let at = Point {
+        x: far + heading.sine() * AXLES,
+        y: 0.0,
+        z: PUBLIC_END + heading.cosine() * AXLES,
+    };
+    (at, heading)
+}
+
 /// From the public road around the pre-gate to a lane of the entrance.
 pub fn arrive(gate: usize) -> Route {
     let [down, up] = PREGATE_LOOP;
     Route::new(vec![vec![
-        (-FAR, PUBLIC_ROAD[0]),
+        (PUBLIC_WAY[0][1], PUBLIC_END),
+        (PUBLIC_WAY[0][0], PUBLIC_ROAD[0]),
         (down, PUBLIC_ROAD[0]),
         (down, PREGATE),
         (up, PREGATE),
@@ -215,7 +240,8 @@ pub fn leave(gate: usize) -> Route {
     Route::new(vec![vec![
         (x, GATES[1] + AXLES),
         (x, PUBLIC_ROAD[1]),
-        (-FAR, PUBLIC_ROAD[1]),
+        (PUBLIC_WAY[1][0], PUBLIC_ROAD[1]),
+        (PUBLIC_WAY[1][1], PUBLIC_END),
     ]])
 }
 

@@ -506,7 +506,7 @@ impl Passage {
 
 const CELL: f64 = 24.0;
 const COLUMNS: usize = 100;
-const ROWS: usize = 34;
+const ROWS: usize = 46;
 
 /// Who uses which ground at which time.
 #[derive(Debug, Clone)]

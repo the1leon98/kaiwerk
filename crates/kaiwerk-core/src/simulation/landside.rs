@@ -2,13 +2,12 @@
 
 use super::{
     ALONG, Crane, HOUR, Key, LAND_END, LOCK, MoveKind, Place, Route, Simulator, Source,
-    VEHICLE_SPEED, Vehicle, as_load, half_turns, roads, traffic::AXLES,
+    VEHICLE_SPEED, Vehicle, as_load, half_turns, roads,
 };
 use crate::container::{Container, ContainerSize, Departure};
 use crate::geometry::{
-    FAR, INSPECTION_DOORS, INSPECTION_Z, LANES_IN, LANES_OUT, LOAD_HEIGHT, PUBLIC_ROAD, Point,
-    RAIL_LANE, RESULT_BAYS, RESULT_Z, TRACKS, TRAIN, WAGON, WAGON_HEIGHT, WAREHOUSE_DOCK,
-    WAREHOUSE_DOORS,
+    FAR, INSPECTION_DOORS, INSPECTION_Z, LANES_IN, LANES_OUT, LOAD_HEIGHT, Point, RAIL_LANE,
+    RESULT_BAYS, RESULT_Z, TRACKS, TRAIN, WAGON, WAGON_HEIGHT, WAREHOUSE_DOCK, WAREHOUSE_DOORS,
 };
 use crate::journey::{Check, Origin, Stage, Trade};
 use crate::layout::Slot;
@@ -29,8 +28,9 @@ pub const EARLY_TRAINS: usize = 3;
 /// Trains start and end so far away that the last wagon is out of sight.
 const TRAIN_WAY: f64 = -FAR - 500.0;
 const TRAIN_SPEED: f64 = 5.0;
-/// Metres that trucks drive around the pre-gate and through the entrance.
-const PREGATE_WAY: f64 = 1000.0;
+/// Metres that a truck drives on the public road, around the pre-gate and through the entrance
+/// until it reaches `x = 0`.
+const TRUCK_WAY: f64 = 2520.0;
 const RAIL_CRANE_HEIGHT: f64 = 11.0;
 /// Trucks per hour that bring a container.
 const DELIVERIES: f64 = 20.0;
@@ -171,14 +171,11 @@ impl Simulator {
     /// time at which the gate opened.
     fn truck_in(&mut self, index: usize, to: Point, gate: usize, enter: f64) -> f64 {
         let truck = Vehicle::Truck(index);
+        let (at, heading) = roads::appear();
         self.day.trucks[index] = vec![Key {
             t: enter,
-            at: Point {
-                x: AXLES - FAR,
-                y: 0.0,
-                z: PUBLIC_ROAD[0],
-            },
-            heading: ALONG,
+            at,
+            heading,
         }];
         let way = self.travel(truck, &roads::arrive(gate), enter);
         // The truck only appears when it starts to drive.
@@ -225,7 +222,7 @@ impl Simulator {
             .min_by(|&a, &b| self.gate_in[a].total_cmp(&self.gate_in[b]))
             .unwrap_or(0);
         // A truck comes when the lane at the block will be free on arrival.
-        let trip = (to.x + FAR + PREGATE_WAY) / VEHICLE_SPEED + GATE_IN + 60.0;
+        let trip = (to.x + TRUCK_WAY) / VEHICLE_SPEED + GATE_IN + 60.0;
         let enter = now.max(self.lanes[block][LAND_END][lane] - trip);
         let entered = self.truck_in(index, to, gate, enter);
         self.gate_in[gate] = entered + 8.0;

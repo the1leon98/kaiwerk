@@ -167,7 +167,7 @@ fn moves_start_and_end_where_they_say() {
                     assert!(train.departs.is_none_or(|departs| key.t <= departs));
                 }
                 Place::Area { at, .. } => assert!(distance(at, key.at) < 0.01),
-                Place::Truck { .. } => assert!(key.at.x.abs() > 1000.0),
+                Place::Truck { .. } => assert!(key.at.z > 1000.0),
             }
         }
     }
