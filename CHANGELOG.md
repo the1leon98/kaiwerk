@@ -29,7 +29,13 @@ All notable changes to KAIWERK are listed here.
 - Office wing in the warehouse with three floors: reception, canteen, dispatch, control room and meeting rooms.
 - Customs vans and cars, a customs house, lanes with terminals, scales, traffic lights and lane signs at the gate.
 
+- Land, water, streets, buildings and railway tracks around the terminal from OpenStreetMap, with credit in the app.
+
 ### Changed
+- The terminal is arranged like Container Terminal Altenwerder in Hamburg: 26 blocks, 14 quay cranes, nine tracks
+  and separate gates for the way in and out. What happens there is still simulated.
+- Trains arrive and leave along the curve in the north, trucks along the public road.
+- The largest type of ship is gone, because it does not fit below the bridge on the way to Altenwerder.
 - Every type of ship has its own hull, deckhouse, funnel and color. The bridge stands at the bow, in the middle or
   at the stern, as on the real ships.
 - Forklifts drive like real ones: they steer with the back wheels, follow curves, back out of racks and

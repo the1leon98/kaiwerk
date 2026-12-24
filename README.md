@@ -21,8 +21,9 @@ those first. These extra moves cost time and energy and earn nothing.
 KAIWERK is built for the control room of a container terminal. It shows the yard in 3D and is planned to
 suggest storage positions that avoid extra moves, with a reason for every suggestion. A person decides.
 
-> KAIWERK works with an invented terminal and simulated data. It is a portfolio project, is not
-> connected to a real port and does not control machines.
+> The terminal in KAIWERK is arranged like Container Terminal Altenwerder in Hamburg. Everything that
+> happens there is simulated: ships, containers, times and figures are invented. KAIWERK is a portfolio
+> project. It is not connected to the terminal or its operator and does not control machines.
 
 ## Key ideas
 
@@ -36,13 +37,17 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 
 ## Screenshots
 
-These images show the running interface with simulated demo data.
+These images show the running interface with simulated demo data. Map © OpenStreetMap contributors.
 
 ![Port on black with ships, yard, customs, warehouse, railway and glowing routes](docs/screenshots/s02-overview.png)
 
 *Overview – every glowing line leads from a moving container to its target. Blue comes from a ship, violet
 goes to a ship, green belongs to a truck, cyan to the railway, orange to customs, pink to the warehouse, and
 red is an extra move.*
+
+![Terminal from above with quay, 26 blocks, railway, gates and halls](docs/screenshots/s02-top.png)
+
+*From above – quay, blocks, gates, railway station and the halls around it stand where they are in Altenwerder.*
 
 ![Yellow container at the customs hall with its steps on the left](docs/screenshots/s02-journey.png)
 
@@ -62,9 +67,13 @@ of one receiver glow after a click.*
 *Quay – ships keep muted colors, moving containers and their targets glow. The panel shows every ship with its
 real size.*
 
-![Customs vans and cars in front of the customs house](docs/screenshots/s02-gate.png)
+![Railway station with nine tracks below wide cranes](docs/screenshots/s02-rail.png)
 
-*Gate – the customs house with its vehicles.*
+*Railway – nine tracks below wide cranes. The tracks leave the terminal in a curve to the north.*
+
+![Two gates with roofs, lanes and trucks](docs/screenshots/s02-gate.png)
+
+*Gate – separate gates for the way in and the way out.*
 
 ![Articulated truck between terminal, traffic lights and barrier](docs/screenshots/s02-truck.png)
 
@@ -74,14 +83,27 @@ real size.*
 
 *Light appearance.*
 
+## The model of Altenwerder
+
+| Taken from the map | Simulated or added |
+|---|---|
+| Straight quay, water, land, streets and buildings nearby | Ships, their timetable and their cargo |
+| 26 storage blocks at a right angle to the quay | Containers, storage positions and all figures |
+| 14 quay cranes in the number of the real terminal | One crane works in every block, in reality there are two |
+| Railway station with nine tracks and their curve | Trains and their times |
+| Gates, customs offices and logistics halls | X-ray tunnel, the inside of the warehouse and customs vehicles |
+
+The outlines are simplified, and the heights of many buildings are estimated. The map data and its license are
+described in [apps/desktop/src/data](apps/desktop/src/data/README.md).
+
 ## Ship models
 
 All models are built in code from the dimensions of real ships. Names and colors are invented, and KAIWERK has
-no connection to the shipping companies. Where the decks and bridges stand is simplified.
+no connection to the shipping companies. Where the decks and bridges stand is simplified. Larger ships are left out, because they do not
+fit below the Köhlbrand bridge on the way to Altenwerder.
 
 | Type | Length × beam | Modelled on |
 |---|---|---|
-| Largest container ship | 400 × 61 m | Hamburg Express class, for example [Manila Express](https://www.hafen-hamburg.de/en/vessels/manila-express/) |
 | Bridge at the bow | 350.6 × 53.5 m | [Ane Maersk](https://www.hafen-hamburg.de/en/all-vessels/ship-specials/ane-maersk/) |
 | Wide container ship | 300 × 48 m | [Maersk San Clemente](https://www.hafen-hamburg.de/en/vessels/san-clemente-47138/) |
 | Medium container ship | 223.5 × 32.3 m | [Maersk Bali](https://www.hafen-hamburg.de/en/vessels/maersk-bali-48642/) |
@@ -122,6 +144,9 @@ There is no release yet. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md)
 ## License
 
 Free to use, no redistribution or modified versions. See [LICENSE](LICENSE).
+
+The map data is an exception: © OpenStreetMap contributors, available under the
+[Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## Author
 
