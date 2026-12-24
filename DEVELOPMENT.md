@@ -28,6 +28,10 @@ browser and run separately: `npx.cmd playwright install chromium`, then `npm.cmd
 
 Every push of `main` or a `task/` branch runs the same checks on GitHub Actions and builds the Windows app.
 
+## Third-party licenses
+
+`node scripts/notices.mjs` writes `THIRD-PARTY-NOTICES.txt`. Run it after every change of the dependencies.
+
 ## Commit identity
 
 This repository has one author. Activate the hooks once per clone:

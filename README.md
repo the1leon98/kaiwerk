@@ -139,7 +139,8 @@ flowchart LR
 
 ## Getting started
 
-There is no release yet. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md).
+Preview versions for Windows 11 are on the [releases page](https://github.com/the1leon98/kaiwerk/releases). They are
+not signed, so Windows shows a warning before the first start. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## License
 

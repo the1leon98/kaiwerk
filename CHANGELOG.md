@@ -4,6 +4,10 @@ All notable changes to KAIWERK are listed here.
 
 ## [Unreleased]
 
+## [0.1.0-dev.2] - 2026-12-24
+
+First preview. It shows the terminal and a simulated day, storage suggestions follow later.
+
 ### Added
 - Project scaffold: license, contribution hooks and check script.
 - Terminal model in Rust: blocks, containers with ISO 6346 numbers, stacking rules, free positions and
@@ -28,8 +32,8 @@ All notable changes to KAIWERK are listed here.
 - A click on a building zooms in to it, and its roof opens on the way.
 - Office wing in the warehouse with three floors: reception, canteen, dispatch, control room and meeting rooms.
 - Customs vans and cars, a customs house, lanes with terminals, scales, traffic lights and lane signs at the gate.
-
 - Land, water, streets, buildings and railway tracks around the terminal from OpenStreetMap, with credit in the app.
+- List of all third-party packages and data with their licenses.
 
 ### Changed
 - The terminal is arranged like Container Terminal Altenwerder in Hamburg: 26 blocks, 14 quay cranes, nine tracks
@@ -49,6 +53,7 @@ All notable changes to KAIWERK are listed here.
 - The views of all areas show more of their surroundings.
 
 ### Fixed
+- Names of ships no longer cover the hints at the bottom.
 - The simulated clock keeps its speed on slow computers.
 - Ships no longer overlap while they berth or leave.
 - The simulated day is the same on every operating system.

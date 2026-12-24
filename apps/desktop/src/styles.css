@@ -785,6 +785,9 @@ input {
 .hint {
   display: grid;
   margin-left: auto;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
   text-align: right;
 }
 

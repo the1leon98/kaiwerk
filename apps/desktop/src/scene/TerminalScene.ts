@@ -110,6 +110,8 @@ const TUG_RETURN = 420;
 const PANEL_SHIFT = 140;
 const PANEL_WIDTH = 370;
 const TOP_HEIGHT = 100;
+/** Play bar and hints at the bottom. */
+const BOTTOM_HEIGHT = 80;
 
 interface GlowSet {
   edge: THREE.LineBasicMaterial;
@@ -1517,7 +1519,8 @@ export class TerminalScene {
   /** The panels at the sides and at the top must stay readable. */
   private isCovered(x: number, y: number): boolean {
     const right = this.hasPanel ? this.host.clientWidth - PANEL_WIDTH - 30 : Infinity;
-    return x < PANEL_WIDTH || y < TOP_HEIGHT || (x > right && y < 720);
+    const bottom = this.host.clientHeight - BOTTOM_HEIGHT;
+    return x < PANEL_WIDTH || y < TOP_HEIGHT || y > bottom || (x > right && y < 720);
   }
 
   private placeLabels(): void {
