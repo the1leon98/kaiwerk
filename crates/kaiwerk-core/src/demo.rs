@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
 use crate::fleet;
 use crate::layout::{Block, BlockKind, Slot, TerminalLayout};
+use crate::planner::Decision;
 use crate::rng::Rng;
 use crate::simulation::{Day, simulate};
 use crate::snapshot::TerminalSnapshot;
@@ -25,8 +26,23 @@ pub fn demo_day(seed: u64, hours: u16) -> Result<DemoDay, YardError> {
     let yard = demo_yard(seed)?;
     Ok(DemoDay {
         start: TerminalSnapshot::simulated(&yard),
-        day: simulate(&yard, seed, hours),
+        day: simulate(&yard, seed, hours, &[]),
     })
+}
+
+/// The same day once more, with the decisions of a person about the suggestions.
+pub fn planned_day(seed: u64, hours: u16, decisions: &[Decision]) -> Result<Day, YardError> {
+    Ok(simulate(&demo_yard(seed)?, seed, hours, decisions))
+}
+
+/// The saved day in which all suggestions are accepted after a quarter of an hour.
+pub fn planned_fixture() -> Result<Day, YardError> {
+    let all = Decision {
+        from: 900.0,
+        container: None,
+        accept: true,
+    };
+    planned_day(DEMO_SEED, FIXTURE_HOURS, &[all])
 }
 
 /// Invented owner prefixes, used for demo data only.

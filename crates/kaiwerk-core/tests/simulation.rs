@@ -6,8 +6,9 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use kaiwerk_core::demo::{DEMO_SEED, demo_yard};
 use kaiwerk_core::geometry::{Geometry, Point};
 use kaiwerk_core::journey::{Check, STAGES, Stage, Trade};
+use kaiwerk_core::planner::Decision;
 use kaiwerk_core::simulation::traffic::{Build, Footprint, footprints, pose};
-use kaiwerk_core::simulation::{Day, Key, MoveKind, Place, simulate};
+use kaiwerk_core::simulation::{Arrival, Day, Key, MoveKind, Place, Tally, simulate};
 use kaiwerk_core::{ContainerSize, Yard};
 
 type Simulated = (Yard, Day);
@@ -22,7 +23,7 @@ fn day(seed: u64, hours: u16) -> Arc<Simulated> {
 
 fn simulated(seed: u64, hours: u16) -> Simulated {
     let yard = demo_yard(seed).unwrap();
-    let day = simulate(&yard, seed, hours);
+    let day = simulate(&yard, seed, hours, &[]);
     (yard, day)
 }
 
@@ -511,8 +512,14 @@ fn vehicles_never_slide_sideways() {
 
 #[test]
 fn vehicles_never_touch_each_other_or_a_crane() {
-    for seed in [DEMO_SEED, 1, 2] {
-        let (yard, day) = &*day(seed, 24);
+    let days = [
+        day(DEMO_SEED, 24),
+        day(1, 24),
+        day(2, 24),
+        planned(DEMO_SEED),
+    ];
+    for (number, day) in days.iter().enumerate() {
+        let (yard, day) = &**day;
         let geometry = Geometry::new(yard.layout());
         let fleet = vehicles(day);
         // Legs of the block cranes, which only drive along their rails.
@@ -554,7 +561,7 @@ fn vehicles_never_touch_each_other_or_a_crane() {
                         for (other, known) in cells.get(&near).into_iter().flatten() {
                             assert!(
                                 *other == index || !known.touches(&shape),
-                                "{name} touches {} at {t} (seed {seed}): {shape:?} {known:?}",
+                                "{name} touches {} at {t} (day {number}): {shape:?} {known:?}",
                                 fleet[*other].0
                             );
                         }
@@ -563,5 +570,165 @@ fn vehicles_never_touch_each_other_or_a_crane() {
                 }
             }
         }
+    }
+}
+
+// --- Planner ------------------------------------------------------------------------------
+
+fn decision(from: f64, container: Option<&str>, accept: bool) -> Decision {
+    Decision {
+        from,
+        container: container.map(Into::into),
+        accept,
+    }
+}
+
+/// The same day, but all suggestions are accepted.
+fn planned(seed: u64) -> Arc<Simulated> {
+    static DAYS: LazyLock<Mutex<HashMap<u64, Shared>>> = LazyLock::new(Mutex::default);
+    let known = Arc::clone(DAYS.lock().unwrap().entry(seed).or_default());
+    Arc::clone(known.get_or_init(|| {
+        let yard = demo_yard(seed).unwrap();
+        let day = simulate(&yard, seed, 24, &[decision(0.0, None, true)]);
+        Arc::new((yard, day))
+    }))
+}
+
+#[test]
+fn planned_days_follow_the_stacking_rules() {
+    for seed in [DEMO_SEED, 1] {
+        let (yard, day) = &*planned(seed);
+        replay(yard, day);
+    }
+}
+
+/// These seeds were not used to choose the constants of the planner.
+#[test]
+fn the_planner_saves_extra_moves() {
+    for seed in [DEMO_SEED, 11, 12] {
+        let (without, with) = (day(seed, 24).1.tally(), planned(seed).1.tally());
+        let per_fetch = |tally: &Tally| tally.extra_moves as f64 / tally.fetched as f64;
+        assert!(
+            per_fetch(&with) < 0.93 * per_fetch(&without),
+            "seed {seed}: {} instead of {}",
+            per_fetch(&with),
+            per_fetch(&without)
+        );
+        assert!(with.in_the_way * 4 < without.in_the_way * 3, "seed {seed}");
+        // It must not win by doing less.
+        assert!(with.fetched * 100 > without.fetched * 98, "seed {seed}");
+    }
+}
+
+/// Otherwise the comparison would measure other cargo and not the plan.
+#[test]
+fn both_plans_get_the_same_cargo() {
+    let (without, with) = (day(DEMO_SEED, 24), planned(DEMO_SEED));
+    let cargo = |day: &Day| -> HashMap<String, _> {
+        let values = |a: &Arrival| (a.size, a.kind, a.weight_kg, a.departure, a.departs_in_hours);
+        let list = day.arrivals.iter();
+        list.map(|a| (a.id.as_str().to_owned(), values(a)))
+            .collect()
+    };
+    let (without, with) = (cargo(&without.1), cargo(&with.1));
+    let shared: Vec<_> = without.keys().filter(|id| with.contains_key(*id)).collect();
+    // At the end of the day one plan can be a ship ahead.
+    assert!(shared.len() * 10 > without.len() * 8);
+    for id in shared {
+        assert_eq!(without[id], with[id], "{id}");
+    }
+}
+
+/// The app exchanges the day while it is shown, so nothing may change before the decision.
+#[test]
+fn a_decision_does_not_change_the_past() {
+    let from = 5400.0;
+    let before = day(DEMO_SEED, 2);
+    let after = simulate(&before.0, DEMO_SEED, 2, &[decision(from, None, true)]);
+    let past = |day: &Day| -> Vec<String> {
+        let started = day.moves.iter().filter(|item| item.start() < from);
+        started.map(|item| format!("{item:?}")).collect()
+    };
+    assert_eq!(past(&before.1), past(&after));
+    let vehicles = |day: &Day| -> Vec<Vec<Point>> {
+        let fleets = [
+            &day.vehicles,
+            &day.tractors,
+            &day.quay_cranes,
+            &day.block_cranes,
+        ];
+        let paths = fleets.into_iter().flatten().filter(|path| !path.is_empty());
+        paths
+            .map(|path| {
+                (0..=54)
+                    .map(|step| at(path, f64::from(step) * 100.0))
+                    .collect()
+            })
+            .collect()
+    };
+    assert!(vehicles(&before.1) == vehicles(&after));
+    let same = before.1.moves.len() == after.moves.len();
+    let later = |day: &Day| format!("{:?}", day.moves);
+    assert!(
+        !same || later(&before.1) != later(&after),
+        "nothing changed"
+    );
+}
+
+#[test]
+fn one_container_can_be_decided_alone() {
+    let (yard, undecided) = &*day(DEMO_SEED, 2);
+    let known = yard.containers().len();
+    let suggestion = undecided.suggestions.iter().find(|s| s.at > 600.0).unwrap();
+    let id = undecided.arrivals[suggestion.container - known].id.as_str();
+    let slot_of = |day: &Day| {
+        let index = day
+            .arrivals
+            .iter()
+            .position(|a| a.id.as_str() == id)
+            .unwrap()
+            + known;
+        let item = day
+            .moves
+            .iter()
+            .find(|item| item.container == index)
+            .unwrap();
+        match item.to {
+            Place::Yard { slot } => slot,
+            other => panic!("not in the yard: {other:?}"),
+        }
+    };
+    assert_eq!(slot_of(undecided), suggestion.simple.slot);
+    let accepted = [decision(0.0, Some(id), true)];
+    let day = simulate(yard, DEMO_SEED, 2, &accepted);
+    assert_eq!(slot_of(&day), suggestion.planned.slot);
+    // The decision for one container is stronger than the one for all.
+    let rejected = [
+        decision(0.0, Some(id), false),
+        decision(suggestion.at, None, true),
+    ];
+    let day = simulate(yard, DEMO_SEED, 2, &rejected);
+    assert_eq!(slot_of(&day), suggestion.simple.slot);
+}
+
+#[test]
+fn suggestions_avoid_an_extra_move() {
+    let (yard, day) = &*day(DEMO_SEED, 24);
+    let leaves = |container: usize| match container.checked_sub(yard.containers().len()) {
+        Some(index) => day.arrivals[index].departs_in_hours,
+        None => yard.containers()[container].departs_in_hours,
+    };
+    assert!(day.suggestions.len() > 500);
+    assert!(day.suggestions.is_sorted_by(|a, b| a.at <= b.at));
+    for suggestion in &day.suggestions {
+        let own = leaves(suggestion.container);
+        assert!(suggestion.simple.below_leaves.unwrap() < own);
+        assert!(
+            suggestion
+                .planned
+                .below_leaves
+                .is_none_or(|first| first >= own)
+        );
+        assert!(!suggestion.accepted);
     }
 }

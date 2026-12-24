@@ -2,15 +2,16 @@
 
 use super::{
     ALONG, Crane, HOUR, Key, LAND_END, LOCK, MoveKind, Place, Route, Simulator, Source,
-    VEHICLE_SPEED, Vehicle, as_load, half_turns, roads,
+    TRAIN_SERIALS, TRUCK_SERIALS, Target, VEHICLE_SPEED, Vehicle, as_load, half_turns, roads,
 };
-use crate::container::{Container, ContainerSize, Departure};
+use crate::container::{Container, Departure};
 use crate::geometry::{
     FAR, INSPECTION_DOORS, INSPECTION_Z, LANES_IN, LANES_OUT, LOAD_HEIGHT, Point, RAIL_LANE,
     RESULT_BAYS, RESULT_Z, TRACKS, TRAIN, WAGON, WAGON_HEIGHT, WAREHOUSE_DOCK, WAREHOUSE_DOORS,
 };
 use crate::journey::{Check, Origin, Stage, Trade};
 use crate::layout::Slot;
+use crate::rng::{Rng, Topic};
 
 /// Trucks scan at the gate portal, then number, seal and papers are compared.
 const GATE_IN: f64 = 45.0;
@@ -58,7 +59,7 @@ pub struct CustomsJob {
     turn: f64,
 }
 
-impl Simulator {
+impl Simulator<'_> {
     // --- Tractors -------------------------------------------------------------------------
 
     fn tractor_last(&self, tractor: usize) -> Key {
@@ -125,19 +126,18 @@ impl Simulator {
         tractor: usize,
         keys: &mut Vec<Key>,
         block: Option<usize>,
-        earliest: f64,
+        (now, earliest): (f64, f64),
     ) -> Place {
-        let (block, lane) = match block {
-            Some(block) => (block, self.free_lane(block, LAND_END)),
-            None => {
-                let x = self.tractor_last(tractor).at.x;
-                self.choose_block(LAND_END, container, x)
-            }
+        let x = self.tractor_last(tractor).at.x;
+        let target = match block {
+            Some(block) => self.target_in(&[block], LAND_END, container, x, now),
+            None => self.choose_target(LAND_END, container, x, now),
         };
+        let Target { block, lane, .. } = target;
         let at = self.transfer_point(block, lane, LAND_END);
         let ride = self.tractor_to(tractor, at.x, at.z, earliest);
         keys.extend(as_load(&ride, half_turns(&ride)));
-        let (lifted, place) = self.store(container, block, lane, LAND_END, keys);
+        let (lifted, place) = self.store(container, target, LAND_END, keys);
         self.lanes[block][LAND_END][lane] = self.park_tractor(tractor, lifted) + 8.0;
         place
     }
@@ -148,14 +148,17 @@ impl Simulator {
         for (index, container) in yard.iter().enumerate() {
             let hour = f64::from(container.departs_in_hours) * HOUR;
             if container.departure == Departure::Truck && hour <= self.duration + HOUR {
-                let t = hour - self.seconds(0, 3599);
+                let t = hour - self.rng.seconds(0, 3599);
                 self.add_truck(TruckJob::Fetch(index), t);
             }
         }
-        for _ in 0..(self.duration / HOUR * DELIVERIES) as u32 {
+        let mut rng = self.rng.clone();
+        for number in 0..(self.duration / HOUR * DELIVERIES) as u32 {
             let truck = self.truck_jobs.len();
-            let container = self.arrival(Departure::Ship, Origin::Truck, Place::Truck { truck });
-            let t = self.seconds(30, self.duration as u32);
+            let serial = TRUCK_SERIALS + number;
+            let from = Place::Truck { truck };
+            let container = self.arrival(&mut rng, serial, Departure::Ship, Origin::Truck, from);
+            let t = rng.seconds(30, self.duration as u32);
             self.add_truck(TruckJob::Bring(container), t);
         }
     }
@@ -199,8 +202,8 @@ impl Simulator {
 
     pub(super) fn truck_job(&mut self, index: usize, now: f64) {
         let job = self.truck_jobs[index];
-        let (block, lane) = match job {
-            TruckJob::Bring(container) => self.choose_block(LAND_END, container, LANES_IN[0]),
+        let target = match job {
+            TruckJob::Bring(container) => self.choose_target(LAND_END, container, LANES_IN[0], now),
             TruckJob::Fetch(container) => {
                 let released = self.records[container].time(Stage::Released);
                 let Some(slot) = self.slots[container] else {
@@ -214,9 +217,14 @@ impl Simulator {
                     return;
                 }
                 let block = usize::from(slot.block);
-                (block, self.free_lane(block, LAND_END))
+                Target {
+                    block,
+                    lane: self.free_lane(block, LAND_END),
+                    slot,
+                }
             }
         };
+        let Target { block, lane, .. } = target;
         let to = self.transfer_point(block, lane, LAND_END);
         let gate = (0..LANES_IN.len())
             .min_by(|&a, &b| self.gate_in[a].total_cmp(&self.gate_in[b]))
@@ -232,7 +240,7 @@ impl Simulator {
         let departed = match job {
             TruckJob::Bring(container) => {
                 let mut keys: Vec<Key> = as_load(&track, half_turns(&track)).collect();
-                let (lifted, place) = self.store(container, block, lane, LAND_END, &mut keys);
+                let (lifted, place) = self.store(container, target, LAND_END, &mut keys);
                 let record = &mut self.records[container];
                 record.mark(Stage::GateIn, entered);
                 record.mark(Stage::Weighed, entered);
@@ -303,11 +311,12 @@ impl Simulator {
         }
         self.scanner = self.tractor_last(tractor).t - 30.0;
         let parked = self.tractor_last(tractor).t;
-        let picture = parked + self.seconds(RESULT.0, RESULT.1);
+        let mut rng = self.numbers(Topic::Customs, container);
+        let picture = parked + rng.seconds(RESULT.0, RESULT.1);
         self.records[container].mark(Stage::Xray, picture);
         let mut done = picture;
         if inspection {
-            done += self.seconds(INSPECTION.0, INSPECTION.1);
+            done += rng.seconds(INSPECTION.0, INSPECTION.1);
             self.records[container].mark(Stage::Inspected, done);
         }
         self.records[container].mark(Stage::Cleared, done + 60.0);
@@ -348,7 +357,7 @@ impl Simulator {
         } = self.customs_jobs[index];
         let from = self.area(tractor, turn);
         let mut keys = Vec::new();
-        let place = self.bring_to_yard(container, tractor, &mut keys, None, now);
+        let place = self.bring_to_yard(container, tractor, &mut keys, None, (now, now));
         self.customs_bays[bay] = keys[0].t + 30.0;
         self.busy_tractors[tractor] = false;
         self.push_move(MoveKind::Customs, container, from, place, keys);
@@ -385,10 +394,11 @@ impl Simulator {
         );
         let start = self.tractor_last(tractor).t + 180.0;
         let (goods, port) = (self.records[container].goods, self.records[container].port);
+        let mut rng = self.numbers(Topic::Unpacking, container);
         let empty = self
             .day
             .warehouse
-            .unpack(container, door, start, goods, port, &mut self.rng);
+            .unpack(container, door, start, goods, port, &mut rng);
         self.records[container].mark(Stage::Unpacked, empty);
         self.busy_tractors[tractor] = true;
         let index = self.customs_jobs.len();
@@ -412,12 +422,12 @@ impl Simulator {
         let from = self.area(tractor, turn);
         let mut keys = Vec::new();
         let depot = self.depot(container);
-        let place = self.bring_to_yard(container, tractor, &mut keys, depot, now);
+        let place = self.bring_to_yard(container, tractor, &mut keys, depot, (now, now));
         let left = keys[0].t;
         self.busy_tractors[tractor] = false;
         self.records[container].mark(Stage::Depot, keys[keys.len() - 1].t);
         self.push_move(MoveKind::Warehouse, container, from, place, keys);
-        let pause = self.seconds(300, 1500);
+        let pause = self.numbers(Topic::DoorPause, container).seconds(300, 1500);
         self.schedule(left + pause, Source::Door { door });
     }
 
@@ -441,23 +451,27 @@ impl Simulator {
             departs: None,
             keys: vec![key(arrives, TRAIN_WAY), key(halt, TRAIN)],
         });
+        let visit = self.train_visits[track] * TRACKS.len() as u64 + track as u64;
+        self.train_visits[track] += 1;
+        let mut rng = Rng::stream(self.seed, Topic::TrainCargo, visit);
         let mut jobs = [const { Vec::new() }; RAIL_CRANES];
         for wagon in 0..WAGONS {
             // The wagons between two cranes stay as they are, so the cranes keep their distance.
             if wagon.is_multiple_of(WAGONS / RAIL_CRANES) {
                 continue;
             }
-            if self.rng.percent(38) {
+            if rng.percent(38) {
                 let at = wagon_cell(wagon);
                 let from = Place::Train { train: index, at };
-                let container = self.arrival(Departure::Ship, Origin::Rail, from);
+                let serial = TRAIN_SERIALS + visit as u32 * WAGONS as u32 + wagon as u32;
+                let container = self.arrival(&mut rng, serial, Departure::Ship, Origin::Rail, from);
                 self.records[container].mark(Stage::RailIn, halt);
                 self.records[container].mark(Stage::Weighed, halt + 120.0);
                 self.records[container].mark(Stage::Checked, halt + 120.0);
                 jobs[wagon * RAIL_CRANES / WAGONS].push(RailJob::Unload(container, wagon));
             }
             // The same wagon can take another container afterwards.
-            if self.rng.percent(55) {
+            if rng.percent(55) {
                 jobs[wagon * RAIL_CRANES / WAGONS].push(RailJob::Load(wagon));
             }
         }
@@ -496,7 +510,7 @@ impl Simulator {
                 self.rail_cranes[side].approach(from, pick);
                 let mut keys = self.rail_cranes[side].carry(lane, stand.heading, ready);
                 let free = self.rail_cranes[side].free();
-                let place = self.bring_to_yard(container, tractor, &mut keys, None, free);
+                let place = self.bring_to_yard(container, tractor, &mut keys, None, (now, free));
                 let from = Place::Train {
                     train,
                     at: wagon_cell(wagon),
@@ -565,7 +579,8 @@ impl Simulator {
         let track = (0..TRACKS.len())
             .find(|&i| (TRACKS[i] - halt.at.z).abs() < 0.1)
             .unwrap_or(0);
-        let pause = self.seconds(1800, 5400);
+        let visit = self.train_visits[track] * TRACKS.len() as u64 + track as u64;
+        let pause = Rng::stream(self.seed, Topic::TrainPause, visit).seconds(1800, 5400);
         self.schedule(departs + pause, Source::Train { track });
     }
 
@@ -587,7 +602,7 @@ impl Simulator {
 
     /// The shipping line releases a container some time after customs.
     fn release(&mut self, container: usize, cleared: f64) {
-        let t = cleared + self.seconds(300, 5400);
+        let t = cleared + self.numbers(Topic::Release, container).seconds(300, 5400);
         self.records[container].mark(Stage::Released, t);
     }
 
@@ -600,24 +615,25 @@ impl Simulator {
     /// Papers after a container was put into the yard for the first time.
     pub(super) fn start_papers(&mut self, container: usize, stored: f64) {
         self.records[container].mark(Stage::Stored, stored);
+        let mut rng = self.numbers(Topic::Papers, container);
         match self.records[container].trade {
             Trade::Import => {
-                let declared = stored + self.seconds(300, 3600);
-                let assessed = declared + self.seconds(120, 900);
+                let declared = stored + rng.seconds(300, 3600);
+                let assessed = declared + rng.seconds(120, 900);
                 self.records[container].mark(Stage::Declared, declared);
                 self.records[container].mark(Stage::Assessed, assessed);
-                let check = match self.rng.range(1, 100) {
+                let check = match rng.range(1, 100) {
                     1..=12 => Check::Xray,
                     13..=17 => Check::Inspection,
                     _ => Check::None,
                 };
                 self.records[container].check = check;
                 if check == Check::None {
-                    let cleared = assessed + self.seconds(600, 7200);
+                    let cleared = assessed + rng.seconds(600, 7200);
                     self.records[container].mark(Stage::Cleared, cleared);
                     self.release(container, cleared);
                 } else {
-                    let start = assessed + self.seconds(600, 7200);
+                    let start = assessed + rng.seconds(600, 7200);
                     self.schedule(start, Source::Customs { container });
                 }
                 match self.records[container].departure {
@@ -627,11 +643,11 @@ impl Simulator {
                 }
             }
             Trade::Export => {
-                let t = stored + self.seconds(300, 5400);
+                let t = stored + rng.seconds(300, 5400);
                 self.records[container].mark(Stage::ExportCleared, t);
             }
             Trade::Transshipment => {
-                let t = stored + self.seconds(60, 1200);
+                let t = stored + rng.seconds(60, 1200);
                 self.records[container].mark(Stage::Transit, t);
             }
             Trade::Empty | Trade::Through => {}
@@ -640,7 +656,7 @@ impl Simulator {
 
     /// Invents the past of a container that is in the yard when the day starts.
     pub(super) fn past(&mut self, index: usize, container: &Container) {
-        let stored = -self.seconds(9 * 3600, 80 * 3600);
+        let stored = -self.rng.seconds(9 * 3600, 80 * 3600);
         let leaves = f64::from(container.departs_in_hours) * HOUR;
         let origin = self.records[index].origin;
         let trade = self.records[index].trade;
@@ -655,8 +671,8 @@ impl Simulator {
         record.mark(Stage::Stored, stored);
         match trade {
             Trade::Import => {
-                let declared = stored + self.seconds(600, 7200);
-                let assessed = declared + self.seconds(120, 1800);
+                let declared = stored + self.rng.seconds(600, 7200);
+                let assessed = declared + self.rng.seconds(120, 1800);
                 self.records[index].mark(Stage::Declared, declared);
                 self.records[index].mark(Stage::Assessed, assessed);
                 let enough_time = leaves > 7.0 * HOUR;
@@ -667,24 +683,25 @@ impl Simulator {
                         Check::Xray
                     };
                     let latest = (leaves - 6.0 * HOUR).min(22.0 * HOUR);
-                    let t = self.seconds(60, latest as u32);
+                    let t = self.rng.seconds(60, latest as u32);
                     self.schedule(t, Source::Customs { container: index });
                 } else {
                     let cleared = if enough_time && self.rng.percent(12) {
-                        self.seconds(300, ((leaves - 5.0 * HOUR) as u32).min(100_000))
+                        self.rng
+                            .seconds(300, ((leaves - 5.0 * HOUR) as u32).min(100_000))
                     } else {
-                        assessed + self.seconds(600, 7200)
+                        assessed + self.rng.seconds(600, 7200)
                     };
                     self.records[index].mark(Stage::Cleared, cleared);
                     self.release(index, cleared);
                 }
             }
             Trade::Export => {
-                let t = stored + self.seconds(600, 7200);
+                let t = stored + self.rng.seconds(600, 7200);
                 self.records[index].mark(Stage::ExportCleared, t);
             }
             Trade::Transshipment => {
-                let t = stored + self.seconds(60, 1800);
+                let t = stored + self.rng.seconds(60, 1800);
                 self.records[index].mark(Stage::Transit, t);
             }
             Trade::Empty | Trade::Through => {}
@@ -692,16 +709,8 @@ impl Simulator {
         // Announced abroad, weeks before a deep-sea ship arrives. Exports a few days before.
         let days = f64::from(self.rng.range(12, 34));
         self.records[index].mark(Stage::Announced, stored - days * 24.0 * HOUR);
-        let filed = stored - self.seconds(5 * 3600, 60 * 3600);
+        let filed = stored - self.rng.seconds(5 * 3600, 60 * 3600);
         self.records[index].mark(Stage::ExportFiled, filed);
-    }
-
-    pub(super) fn random_size(&mut self, forty: u32) -> ContainerSize {
-        if self.rng.percent(forty) {
-            ContainerSize::Forty
-        } else {
-            ContainerSize::Twenty
-        }
     }
 }
 

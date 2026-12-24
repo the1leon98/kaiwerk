@@ -10,6 +10,7 @@ pub mod fleet;
 pub mod geometry;
 pub mod journey;
 pub mod layout;
+pub mod planner;
 mod rng;
 pub mod simulation;
 pub mod snapshot;

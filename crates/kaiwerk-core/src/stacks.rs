@@ -3,6 +3,15 @@
 use crate::container::{ContainerKind, ContainerSize};
 use crate::layout::{Slot, TerminalLayout};
 
+/// The next free place of a stack that is not full.
+pub struct FreePlace<'a> {
+    pub slot: Slot,
+    /// Containers below, from bottom to top.
+    pub stack: &'a [usize],
+    /// The container does not need the power connection of this place.
+    pub wasted: bool,
+}
+
 pub struct Stacks {
     layout: TerminalLayout,
     /// Container indexes from bottom to top for every 20-foot stack.
@@ -62,8 +71,52 @@ impl Stacks {
         used as f64 / f64::from(info.capacity_teu())
     }
 
+    /// Calls `visit` for every place in a block where the container may stand.
+    pub fn places<'a>(
+        &'a self,
+        block: u16,
+        size: ContainerSize,
+        kind: ContainerKind,
+        avoid: Option<Slot>,
+        sizes: &[ContainerSize],
+        mut visit: impl FnMut(FreePlace<'a>),
+    ) {
+        let info = &self.layout.blocks[usize::from(block)];
+        let step = size.bays();
+        for bay in (0..=info.bays - step).step_by(usize::from(step)) {
+            if kind == ContainerKind::Reefer && !info.has_power(bay) {
+                continue;
+            }
+            let wasted = kind != ContainerKind::Reefer && info.has_power(bay);
+            for row in 0..info.rows {
+                if avoid.is_some_and(|a| a.row == row && a.bay / 2 == bay / 2) {
+                    continue;
+                }
+                let stack = &self.stacks[self.index(block, bay, row)];
+                let tier = stack.len() as u16;
+                let fits = match stack.last() {
+                    Some(&below) => sizes[below] == size,
+                    None => step == 1 || self.stacks[self.index(block, bay + 1, row)].is_empty(),
+                };
+                if fits && tier < info.tiers {
+                    let slot = Slot {
+                        block,
+                        bay,
+                        row,
+                        tier,
+                    };
+                    visit(FreePlace {
+                        slot,
+                        stack,
+                        wasted,
+                    });
+                }
+            }
+        }
+    }
+
     /// Simple rule without looking ahead: the lowest suitable stack, then the nearest one.
-    /// This is the baseline that a planner has to beat later.
+    /// This is the baseline for the planner. Bays with power are the last choice for all others.
     pub fn simple_slot(
         &self,
         block: u16,
@@ -73,43 +126,14 @@ impl Stacks {
         avoid: Option<Slot>,
         sizes: &[ContainerSize],
     ) -> Option<Slot> {
-        let info = &self.layout.blocks[usize::from(block)];
-        let step = size.bays();
         let mut best: Option<((bool, u16, u16), Slot)> = None;
-        for bay in (0..=info.bays - step).step_by(usize::from(step)) {
-            if kind == ContainerKind::Reefer && !info.has_power(bay) {
-                continue;
+        self.places(block, size, kind, avoid, sizes, |place| {
+            let slot = place.slot;
+            let rank = (place.wasted, slot.tier, slot.bay.abs_diff(near_bay));
+            if best.is_none_or(|(other, _)| rank < other) {
+                best = Some((rank, slot));
             }
-            // Bays with power are the last choice for all others.
-            let wasted = kind != ContainerKind::Reefer && info.has_power(bay);
-            for row in 0..info.rows {
-                if avoid.is_some_and(|a| a.row == row && a.bay / 2 == bay / 2) {
-                    continue;
-                }
-                let own = &self.stacks[self.index(block, bay, row)];
-                let tier = own.len() as u16;
-                let fits = match own.last() {
-                    Some(&below) => sizes[below] == size,
-                    None => step == 1 || self.stacks[self.index(block, bay + 1, row)].is_empty(),
-                };
-                if !fits || tier >= info.tiers {
-                    continue;
-                }
-                let distance = bay.abs_diff(near_bay);
-                let rank = (wasted, tier, distance);
-                if best.is_none_or(|(other, _)| rank < other) {
-                    best = Some((
-                        rank,
-                        Slot {
-                            block,
-                            bay,
-                            row,
-                            tier,
-                        },
-                    ));
-                }
-            }
-        }
+        });
         best.map(|(_, slot)| slot)
     }
 
