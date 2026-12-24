@@ -33,6 +33,22 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
 | **Local first** | Simulation and planning run on your computer, without an external AI service. *(planned)* |
 
+## Screenshots
+
+These images come from the running Windows app with simulated demo data.
+
+![Overview of the terminal with free positions in blue](docs/screenshots/s01-overview.png)
+
+*Overview – 3,515 containers in eight blocks. The stronger the blue, the more tiers are free.*
+
+![A selected container with details](docs/screenshots/s01-details.png)
+
+*Details – the selected container stays visible inside its stack. Red containers leave soon but are covered.*
+
+![Dark appearance in English](docs/screenshots/s01-dark.png)
+
+*Dark appearance and English interface.*
+
 ## Architecture
 
 ```mermaid
@@ -53,7 +69,7 @@ flowchart LR
 
 ## Roadmap
 
-- [ ] Sprint 1: explore the terminal in 3D
+- [x] Sprint 1: explore the terminal in 3D
 - [ ] Sprint 2: play a simulated day with ships, trucks and cranes
 - [ ] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
 - [ ] Sprint 4: learn pickup times
