@@ -42,9 +42,10 @@ These images come from the running Windows app with simulated demo data.
 *Overview – every glowing line leads from a moving container to its target. Blue comes from a ship, violet
 goes to a ship, green belongs to a truck and red is an extra move.*
 
-![A selected container hanging from a crane with its route](docs/screenshots/s02-follow.png)
+![Two ships at the quay, cranes and a container on its way to a ship](docs/screenshots/s02-quay.png)
 
-*Details – a selected container shows where it comes from and where it goes. The camera can follow it.*
+*Quay – everything at rest is grey, moving containers and their targets glow. The list on the left shows
+every running job, and the camera can follow a container.*
 
 ![Light appearance](docs/screenshots/s02-light.png)
 

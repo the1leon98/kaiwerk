@@ -85,3 +85,16 @@ test('time passes, stops and starts again', async ({ page }) => {
   await page.getByRole('button', { name: 'Tag neu starten' }).click();
   await expect(clock).toHaveText('06:00');
 });
+
+test('the panels match the scene after every pause', async ({ page }) => {
+  await page.getByRole('button', { name: '60×' }).click();
+  const status = page.locator('.status');
+  for (let round = 0; round < 5; round += 1) {
+    await page.getByRole('button', { name: 'Abspielen' }).click();
+    await page.waitForTimeout(700 + round * 90);
+    await page.getByRole('button', { name: 'Anhalten' }).click();
+    const shown = await status.innerText();
+    await page.evaluate(() => window.kaiwerkScene?.skip(0));
+    expect(await status.innerText()).toBe(shown);
+  }
+});

@@ -337,6 +337,8 @@ export class TerminalScene {
   setSpeed(speed: number): void {
     this.speed = speed;
     this.lastFrame = 0;
+    // The panels are updated less often than the scene. After a pause both have to match.
+    if (speed === 0) this.tick();
     this.requestRender();
   }
 
