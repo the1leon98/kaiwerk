@@ -3,6 +3,7 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { perJobGroup, type JobGroup, type Key } from '../model';
+import { between } from '../playback';
 import { glowing, type Palette } from './palette';
 
 /** Long parts are split, so the line can end close to the moving container. */
@@ -24,7 +25,8 @@ export class RouteLines {
   constructor() {
     const material = () =>
       new LineMaterial({
-        linewidth: 3,
+        linewidth: 2,
+        opacity: 0.8,
         dashed: true,
         dashSize: 5,
         gapSize: 2.2,
@@ -36,7 +38,7 @@ export class RouteLines {
 
   setPalette(palette: Palette): void {
     for (const [group, material] of Object.entries(this.materials)) {
-      material.color.copy(glowing(palette.jobs[group as JobGroup], palette, 0.8));
+      material.color.copy(glowing(palette.jobs[group as JobGroup], palette, 0.9));
     }
   }
 
@@ -56,9 +58,9 @@ export class RouteLines {
       const steps = Math.ceil(length / STEP);
       for (let step = 0; step < steps; step += 1) {
         const share = step / steps;
-        const mix = (axis: 0 | 1 | 2 | 3) => a[axis] + (b[axis] - a[axis]) * share;
-        points.push(mix(1), mix(2) + HALF_HEIGHT, mix(3));
-        times.push(mix(0));
+        const { x, y, z } = between(a, b, share);
+        points.push(x, y + HALF_HEIGHT, z);
+        times.push(a[0] + (b[0] - a[0]) * share);
       }
     }
     const first = keys[0];

@@ -16,6 +16,7 @@ import {
   slotPoint,
   type ContainerInfo,
   type JobGroup,
+  type Key,
   type Selection,
   type ShipClass,
   type ShipType,
@@ -23,20 +24,28 @@ import {
   type Slot,
 } from '../model';
 import type { Theme } from '../preferences';
-import { sample, type Playback, type Pose, type ShipStatus, type Summary } from '../playback';
+import {
+  JOINT,
+  jointAngle,
+  sample,
+  type Playback,
+  type Pose,
+  type ShipStatus,
+  type Summary,
+} from '../playback';
 import { glowing, PALETTES, type Palette } from './palette';
 import * as cranes from './cranes';
 import { customsSite, inspectionRoof } from './customs';
 import { barrierArm, barriers, gateSite, type Barrier } from './gate';
 import { addGround, groundSize, WATER_LEVEL } from './ground';
-import { addMesh, addModel } from './meshes';
-import { railwaySite, train } from './railway';
+import { addMesh, addModel, Cover } from './meshes';
+import { RAIL_CRANE_FRONT, railwaySite, train } from './railway';
 import { RouteLines } from './RouteLines';
 import { box, merge, type Model } from './shapes';
-import { labelPoint, shipHull, shipRim, shipUpper, tug } from './ship';
+import { labelPoint, shipHull, shipUpper, tug } from './ship';
 import { WarehouseView } from './WarehouseView';
 import * as textures from './textures';
-import { carrier, truck } from './vehicles';
+import { carrier, tractor, trailer } from './vehicles';
 import { areaCenter, areaGround, areaView, viewFrom, type View } from './views';
 import { yardEquipment } from './yard';
 
@@ -46,11 +55,14 @@ export interface Layers {
 }
 
 export type Focus =
-  { type: Area } | { type: 'block'; block: number } | { type: 'selection'; selection: Selection };
+  /** With `building` the building was clicked, so only the camera moves. */
+  | { type: Area; building?: boolean }
+  | { type: 'block'; block: number }
+  | { type: 'selection'; selection: Selection };
 
 export interface SceneEvents {
   onPick: (selection: Selection | null) => void;
-  /** The sign of an area was clicked. */
+  /** A building was clicked. */
   onArea: (area: Area) => void;
   /** Called a few times per second while time passes, and after every jump. */
   onTick: (summary: Summary) => void;
@@ -58,7 +70,11 @@ export interface SceneEvents {
 
 const BOX = { width: 2.44, height: 2.59, twenty: 6.06, forty: 12.19 } as const;
 const PLATE = 0.18;
-const FLIGHT_MS = 900;
+const FLIGHT_MS = 1300;
+/** Zooming into a building takes longer, so the way there can be followed. */
+const ZOOM_MS = 2200;
+/** Part of a flight after which roofs start to disappear. */
+const ROOF = 0.45;
 const TICK_MS = 250;
 const TRUCK_POOL = 70;
 /** Signs with the names of the areas appear when the camera is further away than this. */
@@ -70,6 +86,7 @@ const AREA_GROUPS: [Area, JobGroup][] = [
   ['rail', 'rail'],
   ['gate', 'truck'],
 ];
+const GROUND = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 /** Direction of the sunlight. */
 const SUN = new THREE.Vector3(0.62, 0.95, -0.42).normalize();
 /** Height of the containers that the railway cranes carry, and of their girders above. */
@@ -83,6 +100,7 @@ const TUG_RETURN = 420;
 /** The left panel covers part of the picture, so the middle of the scene moves to the right. */
 const PANEL_SHIFT = 140;
 const PANEL_WIDTH = 370;
+const TOP_HEIGHT = 100;
 
 interface GlowSet {
   edge: THREE.LineBasicMaterial;
@@ -121,22 +139,22 @@ interface Crane {
 
 interface Vehicle {
   group: THREE.Group;
+  /** Only trucks have one. It turns against the trailer. */
+  tractor: THREE.Group | null;
   material: THREE.MeshStandardMaterial;
 }
 
 interface ShipParts {
   hull: THREE.BufferGeometry;
   upper: Model;
-  rim: number[];
 }
 
 interface ShipModel {
   shipClass: ShipClass;
   tugs: THREE.Group[];
   group: THREE.Group;
-  rim: LineMaterial;
   name: THREE.MeshBasicMaterial;
-  label: HTMLDivElement;
+  label: HTMLSpanElement;
   status: ShipStatus | null;
   aboard: Set<number>;
   drawnAt: string;
@@ -205,10 +223,17 @@ export class TerminalScene {
   private readonly trains: TrainModel[];
   private readonly storehouse: WarehouseView;
   private readonly hallRoof = new THREE.Group();
+  private readonly hallCover: Cover;
+  /** Buildings that can be clicked, with their area in `userData`. */
+  private readonly buildings: THREE.Object3D[] = [];
+  /** Area that the view shows. */
+  private area: Area | null = null;
+  /** The numbers of the area are shown at the right side. */
+  private hasPanel = false;
   /** Edges of the areas in the colour of their jobs. */
   private readonly edges: { material: LineMaterial; group: JobGroup }[];
   private readonly barriers: (Barrier & { arm: THREE.Group })[];
-  private readonly signs: { area: Area; button: HTMLButtonElement; point: THREE.Vector3 }[];
+  private readonly signs: { area: Area; label: HTMLSpanElement; point: THREE.Vector3 }[];
   /** The selected container as a glowing body in its own colour. */
   private chosen: JobMark['body'] | null = null;
   private readonly trucks: Vehicle[] = [];
@@ -231,11 +256,10 @@ export class TerminalScene {
   private lastTick = 0;
   private yardDirty = true;
   private animation = 0;
-  private flight: { start: number; from: View; to: View } | null = null;
+  private flight: { start: number; length: number; from: View; to: View } | null = null;
   private following: THREE.Vector3 | null = null;
   private pointerStart: { x: number; y: number } | null = null;
   private shadowReach = 0;
-  private statusText: (status: ShipStatus) => string = (status) => status;
 
   constructor(
     private readonly host: HTMLElement,
@@ -256,7 +280,7 @@ export class TerminalScene {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.27, 0.25, 1.2);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.14, 0.2, 1.05);
     // Decide by the strongest colour instead of the brightness, otherwise blue would hardly glow.
     const filter = this.bloom.materialHighPassFilter;
     filter.fragmentShader = filter.fragmentShader.replace(
@@ -278,7 +302,7 @@ export class TerminalScene {
     generator.dispose();
     this.glow = this.createGlow();
 
-    this.addSites();
+    this.hallCover = this.addSites();
     this.storehouse = new WarehouseView(
       this.scene,
       this.geometry,
@@ -286,6 +310,7 @@ export class TerminalScene {
       this.materials,
       this.materials.building,
     );
+    this.addBuilding(this.storehouse.shell, 'warehouse');
     for (const size of ['twenty', 'forty'] as const) {
       for (const surface of ['steel', 'reefer'] as const) this.createBoxes(size, surface);
     }
@@ -295,9 +320,9 @@ export class TerminalScene {
     this.blockCranes = playback.demo.day.blockCranes.map((_, i) => this.createBlockCrane(i));
     const carrierModel = carrier();
     this.vehicles = playback.demo.day.vehicles.map(() => this.createVehicle(carrierModel));
-    const truckModel = truck();
+    const [trailerModel, tractorModel] = [trailer(), tractor()];
     for (let i = 0; i < TRUCK_POOL; i += 1) {
-      const vehicle = this.createVehicle(truckModel);
+      const vehicle = this.createVehicle(trailerModel, tractorModel);
       vehicle.group.visible = false;
       this.trucks.push(vehicle);
     }
@@ -305,7 +330,9 @@ export class TerminalScene {
       if (move.from.type === 'truck') this.truckJobs.set(move.from.truck, index);
       if (move.to.type === 'truck') this.truckJobs.set(move.to.truck, index);
     });
-    this.tractors = playback.demo.day.tractors.map(() => this.createVehicle(truckModel));
+    this.tractors = playback.demo.day.tractors.map(() =>
+      this.createVehicle(trailerModel, tractorModel),
+    );
     this.railCranes = playback.demo.day.railCranes.map(() => this.createRailCrane());
     this.ships = this.createShips();
     this.trains = this.createTrains();
@@ -354,7 +381,7 @@ export class TerminalScene {
     materials.ship.color.set(palette.ship);
     materials.hull.color.set(palette.hull);
     materials.rim.color.set(palette.rim);
-    materials.lamps.color.set('#fff0d2').multiplyScalar(theme === 'dark' ? 1.5 : 1);
+    materials.lamps.color.set('#fff0d2');
     materials.cable.color.set(palette.cable);
     materials.selected.color.copy(glowing(palette.selected, palette, 0.7));
     materials.selectedFill.color.set(palette.selected);
@@ -370,6 +397,7 @@ export class TerminalScene {
     this.sun.intensity = palette.sun;
     this.scene.environmentIntensity = palette.surroundings;
     this.storehouse.setPalette(palette, theme === 'dark');
+    this.hallCover.copyColors();
     // Marks take their colours when they are created.
     for (const move of [...this.marks.keys()]) this.removeMark(move);
     this.routes.setPalette(palette);
@@ -411,10 +439,8 @@ export class TerminalScene {
     this.requestRender();
   }
 
-  setTexts(status: (status: ShipStatus) => string, area: (area: Area) => string): void {
-    this.statusText = status;
-    for (const sign of this.signs) sign.button.textContent = area(sign.area);
-    for (const ship of this.ships) this.writeLabel(ship);
+  setTexts(area: (area: Area) => string): void {
+    for (const sign of this.signs) sign.label.textContent = area(sign.area);
   }
 
   /** Jumps forward by some simulated seconds. Used by the interface tests. */
@@ -432,20 +458,45 @@ export class TerminalScene {
 
   focusOn(focus: Focus): void {
     const to = this.viewFor(focus);
+    const building = isBuilding(focus);
     this.following = null;
-    this.showInside(this.areaFor(focus));
+    this.area = this.areaFor(focus);
+    this.hasPanel = !building && !['overview', 'top', 'block', 'selection'].includes(focus.type);
+    this.storehouse.setOpen(this.area === 'warehouse');
+    this.updateMarker();
     if (focus.type === 'selection') this.following = this.selectionPoint();
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // A click on a building asks for the zoom, so it is shown in any case.
+    if (!building && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.applyView(to);
+      this.coverRoofs(1);
       return;
     }
     const from = { position: this.camera.position.clone(), target: this.controls.target.clone() };
-    this.flight = { start: performance.now(), from, to };
+    const length = building ? ZOOM_MS : FLIGHT_MS;
+    this.flight = { start: performance.now(), length, from, to };
     this.requestRender();
   }
 
+  /** Opens and closes the roofs during a flight, from 0 to 1. */
+  private coverRoofs(progress: number): void {
+    for (const [cover, area] of [
+      [this.storehouse.cover, 'warehouse'],
+      [this.hallCover, 'customs'],
+    ] as const) {
+      // A roof opens when the camera is near and closes as soon as it leaves.
+      const open = this.area === area;
+      const share = open ? (progress - ROOF) / (1 - ROOF) : progress / ROOF;
+      const eased = THREE.MathUtils.smoothstep(share, 0, 1);
+      cover.set(open ? Math.min(cover.opacity, 1 - eased) : Math.max(cover.opacity, eased));
+    }
+    if (progress === 1) this.storehouse.update();
+  }
+
   /** Position of a selection on the canvas in CSS pixels. Used by the interface tests. */
-  screenPosition(selection: Selection): { x: number; y: number } | null {
+  screenPosition(selection: Selection | Area): { x: number; y: number } | null {
+    if (typeof selection === 'string') {
+      return this.project(new THREE.Vector3(...areaCenter(selection, this.geometry)));
+    }
     const point = this.pointOf(selection);
     if (!point) return null;
     const height = { free: PLATE, container: BOX.height, lot: 0 }[selection.type];
@@ -494,8 +545,7 @@ export class TerminalScene {
       material.dispose();
     for (const { spreader } of [...this.quayCranes, ...this.blockCranes, ...this.railCranes])
       spreader.material.dispose();
-    for (const { rim, name } of this.ships) {
-      rim.dispose();
+    for (const { name } of this.ships) {
       name.map?.dispose();
       name.dispose();
     }
@@ -520,8 +570,12 @@ export class TerminalScene {
 
   private createGlow(): Record<JobGroup, GlowSet> {
     const create = (): GlowSet => ({
-      edge: new THREE.LineBasicMaterial({ depthTest: false, transparent: true }),
-      ghost: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false }),
+      edge: new THREE.LineBasicMaterial({
+        depthTest: false,
+        transparent: true,
+        opacity: 0.6,
+      }),
+      ghost: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.18, depthWrite: false }),
       halo: new THREE.MeshBasicMaterial({
         map: this.halo,
         transparent: true,
@@ -559,20 +613,26 @@ export class TerminalScene {
   }
 
   /** Everything that never moves. */
-  private addSites(): void {
+  private addSites(): Cover {
     const { geometry, layout, materials, scene } = this;
     const [half, depth] = groundSize(geometry);
     addGround(scene, geometry, layout, materials);
     for (const site of [
-      yardEquipment(geometry, half, depth),
-      customsSite(geometry),
-      gateSite(geometry),
-    ]) {
-      addModel(scene, site, materials, materials.building);
+      [null, yardEquipment(geometry, half, depth), materials.building],
+      ['customs', customsSite(geometry), materials.building],
+      ['gate', gateSite(geometry), materials.building],
+      ['rail', railwaySite(geometry), materials.steel],
+    ] as const) {
+      const [area, model, paint] = site;
+      const group = new THREE.Group();
+      addModel(group, model, materials, paint);
+      scene.add(group);
+      if (area) this.addBuilding(group, area);
     }
-    addModel(scene, railwaySite(geometry), materials);
-    addModel(this.hallRoof, inspectionRoof(geometry), materials, materials.building);
+    const cover = new Cover(this.hallRoof, materials, materials.building);
+    addModel(this.hallRoof, inspectionRoof(geometry), cover.paints, cover.walls);
     scene.add(this.hallRoof);
+    this.addBuilding(this.hallRoof, 'customs');
 
     geometry.blockCenters.forEach((x, index) => {
       const width = (layout.blocks[index]?.rows ?? 0) * geometry.row;
@@ -585,6 +645,12 @@ export class TerminalScene {
       this.labels.push({ mesh, text: layout.blocks[index]?.name ?? '' });
       scene.add(mesh);
     });
+    return cover;
+  }
+
+  private addBuilding(object: THREE.Object3D, area: Area): void {
+    object.userData.area = area;
+    this.buildings.push(object);
   }
 
   private createBoxes(size: ContainerInfo['size'], surface: textures.ContainerStyle): void {
@@ -658,7 +724,7 @@ export class TerminalScene {
 
   private createRailCrane(): Crane {
     const { railLane, tracks } = this.geometry;
-    const [front, back] = [railLane - 4, (tracks.at(-1) ?? railLane) + 4];
+    const [front, back] = [railLane + RAIL_CRANE_FRONT, (tracks.at(-1) ?? railLane) + 4];
     const crane = this.createCrane(
       cranes.railCraneFrame(back - front, RAIL_CRANE_TOP),
       cranes.railTrolley(RAIL_CRANE_TOP),
@@ -682,23 +748,22 @@ export class TerminalScene {
 
   private createEdge(area: Area, group: JobGroup) {
     const [x0 = 0, x1 = 0, z0 = 0, z1 = 0] = areaGround(area, this.geometry) ?? [];
-    const material = new LineMaterial({ linewidth: 2, transparent: true, opacity: 0.75 });
+    const material = new LineMaterial({ linewidth: 1.5, transparent: true, opacity: 0.4 });
     const points = [x0, 0.15, z0, x1, 0.15, z0, x1, 0.15, z1, x0, 0.15, z1, x0, 0.15, z0];
     this.scene.add(new Line2(new LineGeometry().setPositions(points), material));
     return { material, group };
   }
 
+  /** Only the name, without a frame. Clicks go through to the building below it. */
   private createSign(area: Area) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = `sign area-${area}`;
-    // The same views can be reached with the bar at the top.
-    button.tabIndex = -1;
-    button.setAttribute('aria-hidden', 'true');
-    button.addEventListener('click', () => this.events.onArea(area));
-    this.labelLayer.append(button);
+    const label = document.createElement('span');
+    label.className = 'sign';
+    // The same names are in the bar at the top.
+    label.setAttribute('aria-hidden', 'true');
+    this.labelLayer.append(label);
     const [x, , z] = areaCenter(area, this.geometry);
-    return { area, button, point: new THREE.Vector3(x, area === 'warehouse' ? 60 : 26, z) };
+    const height = { warehouse: 20, yard: 24, depot: 28 }[area as string] ?? 14;
+    return { area, label, point: new THREE.Vector3(x, height, z) };
   }
 
   private createTrains(): TrainModel[] {
@@ -719,6 +784,7 @@ export class TerminalScene {
       addModel(group, model, this.materials);
       group.visible = false;
       this.scene.add(group);
+      this.addBuilding(group, 'rail');
       return { group, aboard: new Set(), drawnAt: '' };
     });
   }
@@ -733,19 +799,24 @@ export class TerminalScene {
       const shape = parts.get(kind) ?? {
         hull: shipHull(shipClass),
         upper: shipUpper(shipClass),
-        rim: shipRim(shipClass),
       };
       parts.set(kind, shape);
       return this.createShip(name, shipClass, shape, tugModel);
     });
   }
 
-  private createVehicle(model: Model): Vehicle {
+  private createVehicle(model: Model, front?: Model): Vehicle {
     const group = new THREE.Group();
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 });
     addModel(group, model, this.materials, material);
+    const tractor = front ? new THREE.Group() : null;
+    if (tractor && front) {
+      addModel(tractor, front, this.materials, material);
+      tractor.position.z = JOINT;
+      group.add(tractor);
+    }
     this.scene.add(group);
-    return { group, material };
+    return { group, tractor, material };
   }
 
   private createShip(
@@ -776,8 +847,6 @@ export class TerminalScene {
       plane.rotation.y = (side * Math.PI) / 2;
       body.add(plane);
     }
-    const rim = new LineMaterial({ linewidth: 2 });
-    body.add(new Line2(new LineGeometry().setPositions(shape.rim), rim));
     group.add(body);
     group.visible = false;
     this.scene.add(group);
@@ -789,29 +858,21 @@ export class TerminalScene {
       return boat;
     });
 
-    const label = document.createElement('div');
-    label.className = 'ship-label';
-    const title = document.createElement('strong');
-    title.textContent = name;
-    label.append(title, document.createElement('span'));
+    const label = document.createElement('span');
+    label.className = 'sign';
+    label.textContent = name;
     label.hidden = true;
     this.labelLayer.append(label);
     return {
       shipClass,
       tugs,
       group,
-      rim,
       name: lettering,
       label,
       status: null,
       aboard: new Set(),
       drawnAt: '',
     };
-  }
-
-  private writeLabel(ship: ShipModel): void {
-    const text = ship.label.querySelector('span');
-    if (text && ship.status) text.textContent = this.statusText(ship.status);
   }
 
   // --- Moving the scene -----------------------------------------------------------------------
@@ -895,23 +956,10 @@ export class TerminalScene {
       const pose = this.playback.shipPose(index);
       const status = this.playback.shipStatus(index);
       ship.group.visible = pose !== null;
-      if (status !== ship.status) {
-        ship.status = status;
-        this.writeLabel(ship);
-      }
+      ship.status = status;
       if (pose) this.applyPose(ship.group, pose);
       this.updateTugs(ship, index, pose);
       this.moveLoad(ship, pose);
-      const job = this.playback.active.findLast((move) => {
-        const { from, to } = this.playback.move(move);
-        return (
-          (from.type === 'ship' && from.ship === index) || (to.type === 'ship' && to.ship === index)
-        );
-      });
-      const { palette } = this;
-      if (job === undefined) ship.rim.color.copy(glowing(palette.rim, palette, 0.6));
-      else
-        ship.rim.color.copy(glowing(palette.jobs[jobGroup(this.playback.move(job).kind)], palette));
     });
   }
 
@@ -971,6 +1019,10 @@ export class TerminalScene {
   private applyPose(object: THREE.Object3D, pose: Pose): void {
     object.position.set(pose.x, pose.y, pose.z);
     object.rotation.y = pose.heading;
+  }
+
+  private steer(vehicle: Vehicle, keys: Key[]): void {
+    if (vehicle.tractor) vehicle.tractor.rotation.y = jointAngle(keys, this.playback.time);
   }
 
   private updateMarks(): void {
@@ -1033,9 +1085,9 @@ export class TerminalScene {
     if (!set) throw new Error('Every container needs a model');
     const material = set.mesh.material.clone();
     material.color.set(color);
-    material.emissive.copy(glowing(color, this.palette, 0.75));
+    material.emissive.set(color);
     material.emissiveMap = material.map;
-    material.emissiveIntensity = this.theme === 'dark' ? 1 : 0.35;
+    material.emissiveIntensity = this.theme === 'dark' ? 0.55 : 0.35;
     return new THREE.Mesh(set.mesh.geometry, material);
   }
 
@@ -1064,23 +1116,21 @@ export class TerminalScene {
     const info = this.playback.containers[container];
     this.chosen = this.createGlowingBox(info, this.palette.selected);
     // Yellow is bright already. With less light the ribs of the container stay visible.
-    this.chosen.material.emissiveIntensity *= 0.45;
+    this.chosen.material.emissiveIntensity *= 0.7;
     // Slightly larger, so it covers the container that rests at the same place.
     this.chosen.scale.setScalar(1.012);
     this.chosen.userData.container = container;
     this.scene.add(this.chosen);
   }
 
-  private setGlow(
+  /** Machines at work take a tint of their job. Only containers and their ways glow. */
+  private setTint(
     material: THREE.MeshStandardMaterial,
     group: JobGroup | null,
     base: string,
   ): void {
-    const { palette } = this;
-    material.color.set(group ? palette.jobs[group] : base);
-    if (group) material.emissive.copy(glowing(palette.jobs[group], palette, 0.3));
-    else material.emissive.set('#000000');
-    material.emissiveIntensity = group ? (this.theme === 'dark' ? 0.7 : 0.25) : 0;
+    material.color.set(base);
+    if (group) material.color.lerp(colorOf(this.palette.jobs[group]), 0.35);
   }
 
   private updateTrucks(): void {
@@ -1102,10 +1152,11 @@ export class TerminalScene {
       this.shownTrucks.set(index, truck);
       truck.group.visible = true;
       this.applyPose(truck.group, pose);
+      this.steer(truck, playback.demo.day.trucks[index] ?? []);
       const job = this.truckJobs.get(index);
       const active = job !== undefined && playback.active.includes(job);
       truck.group.userData.container = active ? playback.move(job).container : undefined;
-      this.setGlow(
+      this.setTint(
         truck.material,
         active ? jobGroup(playback.move(job).kind) : null,
         this.palette.vehicle,
@@ -1132,12 +1183,14 @@ export class TerminalScene {
     this.vehicles.forEach((vehicle, index) => {
       const pose = sample(day.vehicles[index] ?? [], time);
       this.applyPose(vehicle.group, pose);
-      this.setGlow(vehicle.material, loadAt(pose, 1.4), this.palette.vehicle);
+      this.setTint(vehicle.material, loadAt(pose, 1.4), this.palette.vehicle);
     });
     this.tractors.forEach((vehicle, index) => {
-      const pose = sample(day.tractors[index] ?? [], time);
+      const keys = day.tractors[index] ?? [];
+      const pose = sample(keys, time);
       this.applyPose(vehicle.group, pose);
-      this.setGlow(vehicle.material, loadAt(pose, 1.4), this.palette.tractor);
+      this.steer(vehicle, keys);
+      this.setTint(vehicle.material, loadAt(pose, 1.4), this.palette.tractor);
     });
     const moveCrane = (crane: Crane, pose: Pose, alongQuay: boolean, center: number) => {
       // Cranes at the quay and the railway drive along x, those over the blocks along z.
@@ -1149,7 +1202,7 @@ export class TerminalScene {
       crane.spreader.rotation.y = alongQuay ? Math.PI / 2 : 0;
       crane.cables.position.set(pose.x, height, pose.z);
       crane.cables.scale.y = Math.max(0.1, crane.top - height);
-      this.setGlow(crane.spreader.material, loadAt(pose, pose.y), this.palette.steel);
+      this.setTint(crane.spreader.material, loadAt(pose, pose.y), this.palette.steel);
     };
     this.quayCranes.forEach((crane, i) =>
       moveCrane(crane, sample(day.quayCranes[i] ?? [], time), true, 0),
@@ -1282,18 +1335,12 @@ export class TerminalScene {
     return area === 'road' || area === 'warehouse' ? null : area;
   }
 
-  private showInside(area: Area | null): void {
-    this.storehouse.setOpen(area === 'warehouse');
-    this.hallRoof.visible = area !== 'customs';
-    this.updateMarker();
-  }
-
   private viewFor(focus: Focus): View {
     const { blockCenters, yardStart, yardEnd } = this.geometry;
     const { aspect } = this.camera;
     if (focus.type === 'block') {
       const x = blockCenters[focus.block] ?? 0;
-      return viewFrom([x, 0, (yardStart + yardEnd) / 2 - 20], [-95, 120, -190], aspect);
+      return viewFrom([x, 0, (yardStart + yardEnd) / 2 - 20], [-140, 180, -280], aspect);
     }
     if (focus.type !== 'selection') return areaView(focus.type, this.geometry, aspect);
     const { selection } = focus;
@@ -1301,7 +1348,7 @@ export class TerminalScene {
     if (!pose)
       return { position: this.camera.position.clone(), target: this.controls.target.clone() };
     const point: [number, number, number] = [pose.x, pose.y, pose.z];
-    if (selection.type === 'lot') return viewFrom(point, [-16, 22, 30], aspect);
+    if (selection.type === 'lot') return viewFrom(point, [-22, 31, 42], aspect);
     // Step back far enough to show a moving container together with its target.
     const move = selection.type === 'container' ? this.playback.moveOf(selection.index) : null;
     const end = move === null ? undefined : this.playback.move(move).keys.at(-1);
@@ -1309,7 +1356,7 @@ export class TerminalScene {
     const scale = THREE.MathUtils.clamp(way / 60, 1, 3.4);
     // Behind the yard, buildings and trains are seen best from the land side.
     const side = pose.z > this.geometry.landside + 6 || pose.x > this.geometry.scanner[0] ? 1 : -1;
-    return viewFrom(point, [-58 * scale, 62 * scale, side * 92 * scale], aspect);
+    return viewFrom(point, [-74 * scale, 80 * scale, side * 118 * scale], aspect);
   }
 
   private applyView(view: View): void {
@@ -1321,6 +1368,7 @@ export class TerminalScene {
   }
 
   private readonly stopFlight = (): void => {
+    if (this.flight) this.coverRoofs(1);
     this.flight = null;
   };
 
@@ -1362,11 +1410,22 @@ export class TerminalScene {
       }
     }
     if (this.flight) {
-      const { start, from, to } = this.flight;
-      const progress = THREE.MathUtils.clamp((now - start) / FLIGHT_MS, 0, 1);
-      const eased = 1 - (1 - progress) ** 3;
-      this.camera.position.lerpVectors(from.position, to.position, eased);
-      this.controls.target.lerpVectors(from.target, to.target, eased);
+      const { start, length, from, to } = this.flight;
+      const progress = THREE.MathUtils.clamp((now - start) / length, 0, 1);
+      const eased = THREE.MathUtils.smootherstep(progress, 0, 1);
+      const before = from.position.clone().sub(from.target);
+      const after = to.position.clone().sub(to.target);
+      const [far, near] = [before.length(), after.length()];
+      // Every moment of a zoom shrinks the distance by the same share. The target moves along
+      // with it, so the place to look at stays in the picture.
+      const distance = far * (near / far) ** eased;
+      const share = Math.abs(far / near - 1) < 0.05 ? eased : (far - distance) / (far - near);
+      const direction = before.divideScalar(far).lerp(after.divideScalar(near), eased);
+      this.controls.target.lerpVectors(from.target, to.target, share);
+      this.camera.position
+        .copy(this.controls.target)
+        .addScaledVector(direction.normalize(), distance);
+      this.coverRoofs(progress);
       if (progress === 1) this.flight = null;
       this.requestRender();
     }
@@ -1384,6 +1443,12 @@ export class TerminalScene {
     };
   }
 
+  /** The panels at the sides and at the top must stay readable. */
+  private isCovered(x: number, y: number): boolean {
+    const right = this.hasPanel ? this.host.clientWidth - PANEL_WIDTH - 30 : Infinity;
+    return x < PANEL_WIDTH || y < TOP_HEIGHT || (x > right && y < 720);
+  }
+
   private placeLabels(): void {
     for (const { group, label, shipClass } of this.ships) {
       const point = labelPoint(shipClass);
@@ -1393,16 +1458,15 @@ export class TerminalScene {
       label.hidden = !group.visible || !inFront;
       if (label.hidden) continue;
       const { x, y } = this.project(point);
-      label.hidden = x < PANEL_WIDTH;
+      label.hidden = this.isCovered(x, y);
       label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
     }
     const far = this.camera.position.distanceTo(this.controls.target) > SIGN_DISTANCE;
-    for (const { button, point } of this.signs) {
+    for (const { label, point } of this.signs) {
       const { x, y } = this.project(point.clone());
-      // The panels on the left and at the top must stay readable.
-      button.hidden = !far || x < PANEL_WIDTH || y < 100;
-      if (button.hidden) continue;
-      button.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+      label.hidden = !far || this.isCovered(x, y);
+      if (label.hidden) continue;
+      label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
     }
   }
 
@@ -1412,7 +1476,6 @@ export class TerminalScene {
     this.renderer.setSize(clientWidth, clientHeight);
     this.composer.setSize(clientWidth, clientHeight);
     this.routes.setSize(clientWidth, clientHeight);
-    for (const { rim } of this.ships) rim.resolution.set(clientWidth, clientHeight);
     for (const { material } of this.edges) material.resolution.set(clientWidth, clientHeight);
     this.camera.aspect = clientWidth / clientHeight;
     this.camera.setViewOffset(
@@ -1438,10 +1501,13 @@ export class TerminalScene {
     // A longer movement rotates the view and is not a click.
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
     this.host.focus({ preventScroll: true });
-    this.events.onPick(this.pick(event));
+    const picked = this.pick(event);
+    if (typeof picked === 'string') this.events.onArea(picked);
+    else this.events.onPick(picked);
   };
 
-  private pick(event: PointerEvent): Selection | null {
+  /** What was clicked: a container or goods, a building, or nothing. The first thing counts. */
+  private pick(event: PointerEvent): Selection | Area | null {
     const bounds = this.renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(
       ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
@@ -1453,11 +1519,16 @@ export class TerminalScene {
       ...[...this.marks.values()].map(({ body }) => body),
       ...[...this.shownTrucks.values()].map(({ group }) => group),
       ...this.storehouse.targets,
+      ...this.buildings.filter((building) => building.userData.area !== this.area),
     ];
     if (this.chosen?.visible) targets.push(this.chosen);
     if (this.plates.visible) targets.push(this.plates);
-    const hit = this.raycaster.intersectObjects(targets, true).find(({ object }) => object.visible);
-    if (!hit) return null;
+    const hit = this.raycaster
+      .intersectObjects(targets, true)
+      .find(({ object }) => isShown(object));
+    if (!hit) return this.groundAt();
+    const area = this.buildings.find((building) => isPart(hit.object, building));
+    if (area) return area.userData.area as Area;
     const lot = this.storehouse.lotAt(hit);
     if (lot !== null) return { type: 'lot', lot };
     if (hit.object === this.plates) {
@@ -1470,6 +1541,32 @@ export class TerminalScene {
       : (hit.object.userData.container ?? hit.object.parent?.userData.container);
     return typeof container === 'number' ? { type: 'container', index: container } : null;
   }
+
+  /** From far away, the marked ground of an area counts as a part of its building. */
+  private groundAt(): Area | null {
+    if (this.camera.position.distanceTo(this.controls.target) < SIGN_DISTANCE) return null;
+    const point = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(GROUND, point)) return null;
+    const found = AREA_GROUPS.find(([area]) => {
+      const [x0 = 0, x1 = 0, z0 = 0, z1 = 0] = areaGround(area, this.geometry) ?? [];
+      return point.x > x0 && point.x < x1 && point.z > z0 && point.z < z1;
+    });
+    return found?.[0] ?? null;
+  }
+}
+
+/** Areas are reached by a click on their building, or with the bar at the top. */
+function isBuilding(focus: Focus): boolean {
+  return 'building' in focus && focus.building === true;
+}
+
+function isPart(object: THREE.Object3D | null, parent: THREE.Object3D): boolean {
+  return object !== null && (object === parent || isPart(object.parent, parent));
+}
+
+/** The raycaster also finds objects in hidden groups. */
+function isShown(object: THREE.Object3D | null): boolean {
+  return object === null || (object.visible && isShown(object.parent));
 }
 
 const COLORS = new Map<string, THREE.Color>();

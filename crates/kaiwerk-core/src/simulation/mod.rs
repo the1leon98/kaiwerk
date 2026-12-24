@@ -1,11 +1,12 @@
 //! Simulates one day in the terminal.
 //!
 //! The result is a timetable: every move and every machine gets key frames with a time and a
-//! position. The user interface only plays them back. Speeds are rounded, typical values and
-//! vehicles do not block each other on the road. This shows the flow of work, it does not
-//! replace a planning study.
+//! position. The user interface only plays them back. Speeds are rounded, typical values. This
+//! shows the flow of work, it does not replace a planning study.
 
 mod landside;
+mod roads;
+pub mod traffic;
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -15,8 +16,7 @@ use serde::Serialize;
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
 use crate::fleet::{self, BERTHS, ShipClass, ShipType};
 use crate::geometry::{
-    DRIVE_LANES, GATE, Geometry, LOAD_HEIGHT, Point, QUAY_HALF, QUAY_LANE, TIER, TRANSFER_LANES,
-    WAREHOUSE_DOORS, WATERSIDE,
+    Geometry, LOAD_HEIGHT, Point, QUAY_LANE, TIER, TRANSFER_LANES, WAREHOUSE_DOORS,
 };
 use crate::journey::{Cargo, GOODS, Origin, PORTS, Record, STAGES, Stage, Trade};
 use crate::layout::{BlockKind, Slot, TerminalLayout};
@@ -26,6 +26,8 @@ use crate::warehouse::Warehouse;
 use crate::yard::Yard;
 
 use landside::{CustomsJob, RailJob, TruckJob};
+use roads::Roads;
+use traffic::{Build, Route, Traffic};
 
 const HOUR: f64 = 3600.0;
 /// Metres per second.
@@ -44,8 +46,6 @@ const CRANE_CYCLE: f64 = 180.0;
 const LOCK: f64 = 8.0;
 /// Positions per block and size that stay free for extra moves.
 const RESERVE: u32 = 20;
-const VEHICLES: usize = 44;
-const TRACTORS: usize = 26;
 /// Ships pass each other in this channel, far enough from the ships at the quay.
 const CHANNEL: f64 = -175.0;
 const SEA: f64 = 1500.0;
@@ -350,33 +350,43 @@ impl Crane {
     }
 }
 
-/// A road path with constant speed. Entries are x, z and heading.
-fn drive(from: Key, stops: &[(f64, f64, f64)]) -> Vec<Key> {
-    let mut last = from;
-    stops
-        .iter()
-        .map(|&(x, z, heading)| {
-            let distance = (x - last.at.x).hypot(z - last.at.z);
-            // Turning on the spot also takes time.
-            let turn = (heading - last.heading).abs() * 2.0;
-            last = Key {
-                t: last.t + (distance / VEHICLE_SPEED).max(turn),
-                at: Point { x, y: 0.0, z },
-                heading,
-            };
-            last
-        })
-        .collect()
-}
-
-fn as_load(keys: &[Key]) -> impl Iterator<Item = Key> + '_ {
-    keys.iter().map(|key| Key {
+/// The path of a container on a vehicle. Containers look the same from both ends, so its
+/// heading can differ from the vehicle by `turn`, half a turn or a whole one.
+fn as_load(keys: &[Key], turn: f64) -> impl Iterator<Item = Key> + '_ {
+    keys.iter().map(move |key| Key {
         at: Point {
             y: LOAD_HEIGHT,
             ..key.at
         },
+        heading: key.heading + turn,
         ..*key
     })
+}
+
+/// A vehicle and its place in the list of its fleet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Vehicle {
+    Carrier(usize),
+    Tractor(usize),
+    Truck(usize),
+}
+
+impl Vehicle {
+    const fn build(self) -> Build {
+        match self {
+            Self::Carrier(_) => Build::Carrier,
+            Self::Tractor(_) | Self::Truck(_) => Build::Truck,
+        }
+    }
+
+    /// One number for all fleets.
+    const fn number(self) -> usize {
+        match self {
+            Self::Carrier(index) => index * 3,
+            Self::Tractor(index) => index * 3 + 1,
+            Self::Truck(index) => index * 3 + 2,
+        }
+    }
 }
 
 struct Simulator {
@@ -409,6 +419,10 @@ struct Simulator {
     customs_jobs: Vec<CustomsJob>,
     /// Tractors that wait with a container.
     busy_tractors: Vec<bool>,
+    roads: Roads,
+    traffic: Traffic,
+    /// Vehicle that uses a parking place in front of the yard.
+    parked: Vec<Option<usize>>,
     /// Containers for the warehouse and for trains.
     unpack: Vec<usize>,
     rail_exits: Vec<usize>,
@@ -503,20 +517,26 @@ impl Simulator {
                 )
             })
             .collect();
-        let vehicles = (0..VEHICLES)
-            .map(|i| {
-                let x = QUAY_HALF * 0.9 * (1.0 - 2.0 * (i as f64 + 0.5) / VEHICLES as f64);
-                vec![Key {
-                    t: 0.0,
-                    at: Point {
-                        x,
-                        y: 0.0,
-                        z: DRIVE_LANES[i % 2],
-                    },
-                    heading: ALONG,
-                }]
-            })
+        let park = |x: f64, z: f64| {
+            vec![Key {
+                t: 0.0,
+                at: Point { x, y: 0.0, z },
+                heading: INLAND,
+            }]
+        };
+        let vehicles: Vec<Vec<Key>> = geometry
+            .parking
+            .iter()
+            .map(|&x| park(x, geometry.waterside))
             .collect();
+        let tractors: Vec<Vec<Key>> = geometry.depot.iter().map(|&[x, z]| park(x, z)).collect();
+        let mut traffic = Traffic::default();
+        for (index, keys) in vehicles.iter().enumerate() {
+            traffic.stay(Vehicle::Carrier(index).number(), Build::Carrier, keys);
+        }
+        for (index, keys) in tractors.iter().enumerate() {
+            traffic.stay(Vehicle::Tractor(index).number(), Build::Truck, keys);
+        }
         let mut rng = Rng::new(seed ^ 0x5EA5_1DE0);
         let records: Vec<Record> = yard
             .containers()
@@ -532,20 +552,6 @@ impl Simulator {
         };
         let (rail_exits, unpack) = (of(Departure::Rail), of(Departure::Warehouse));
         let warehouse = Warehouse::new(&mut rng, GOODS, PORTS, duration);
-        // Tractors wait at the edge of the parking area next to the gate.
-        let tractors = (0..TRACTORS)
-            .map(|i| {
-                vec![Key {
-                    t: 0.0,
-                    at: Point {
-                        x: GATE + 60.0 + i as f64 * 5.0,
-                        y: 0.0,
-                        z: geometry.landside - 20.0,
-                    },
-                    heading: INLAND,
-                }]
-            })
-            .collect();
         Self {
             records,
             berths: Vec::new(),
@@ -556,7 +562,14 @@ impl Simulator {
             scanner: 0.0,
             customs_bays: [0.0; 8],
             customs_jobs: Vec::new(),
-            busy_tractors: vec![false; TRACTORS],
+            busy_tractors: vec![false; tractors.len()],
+            roads: Roads::new(
+                geometry.road,
+                geometry.landside,
+                geometry.turning_bays.clone(),
+            ),
+            traffic,
+            parked: (0..vehicles.len()).map(Some).collect(),
             unpack,
             rail_exits,
             rail_cranes: Self::new_rail_cranes(geometry.road),
@@ -608,6 +621,7 @@ impl Simulator {
     fn run(&mut self) {
         while let Some(Reverse((millis, source))) = self.queue.pop() {
             let now = millis as f64 / 1000.0;
+            self.traffic.clean(now);
             if now >= self.duration {
                 continue;
             }
@@ -810,7 +824,7 @@ impl Simulator {
         };
         let crane = fleet::first_crane(self.berths[ship]) + side;
         match job {
-            QuayJob::Unload { container, cell } => self.unload(ship, crane, container, cell),
+            QuayJob::Unload { container, cell } => self.unload(ship, crane, container, cell, now),
             QuayJob::Load { container, cell } => self.load(ship, crane, container, cell, now),
         }
         // The yard prepares the next export container while the quay crane still works.
@@ -864,7 +878,7 @@ impl Simulator {
     }
 
     /// Ship, quay crane, vehicle, block crane, yard.
-    fn unload(&mut self, ship: usize, crane: usize, container: usize, cell: Point) {
+    fn unload(&mut self, ship: usize, crane: usize, container: usize, cell: Point, now: f64) {
         let berth = self.day.ships[ship].keys[4].at;
         let at_ship = Point {
             x: berth.x + cell.x,
@@ -880,17 +894,22 @@ impl Simulator {
         };
         let vehicle = self.nearest_vehicle(under_crane.x, pick);
         // Arrive while the crane carries the container, not while it serves someone else.
-        let waiting = self.vehicle_to_quay(vehicle, under_crane.x, pick + 20.0);
-        let mut keys = self.quay_cranes[crane].carry(under_crane, ALONG, waiting);
+        let drive = self.drive_to_quay(vehicle, under_crane.x, now, pick + 20.0);
+        let waiting = drive[drive.len() - 1];
+        let (block, lane) = self.choose_block(WATER_END, container, under_crane.x);
+        let to = self.transfer_point(block, lane, WATER_END).x;
+        let route = roads::quay_to_yard(under_crane.x, to);
+        let turn = half_turns(&traffic::follow(Build::Carrier, waiting, &route));
+        let mut keys =
+            self.quay_cranes[crane].carry(under_crane, waiting.heading + turn, waiting.t);
         let leave = self.quay_cranes[crane].free();
         self.records[container].mark(Stage::Discharged, leave);
         self.records[container].mark(Stage::Checked, leave);
 
-        let (block, lane) = self.choose_block(WATER_END, container, under_crane.x);
-        let ride = self.vehicle_to_block(vehicle, block, lane, leave);
-        keys.extend(as_load(&ride));
+        let ride = self.travel(Vehicle::Carrier(vehicle), &route, leave);
+        keys.extend(as_load(&ride, turn));
         let (lifted, place) = self.store(container, block, lane, WATER_END, &mut keys);
-        self.release_vehicle(vehicle, block, lane, lifted);
+        self.lanes[block][WATER_END][lane] = self.park(vehicle, lifted);
         let from = Place::Ship { ship, at: cell };
         self.push_move(MoveKind::Import, container, from, place, keys);
     }
@@ -904,32 +923,33 @@ impl Simulator {
         self.clear_above(slot, now);
         let lane = self.free_lane(block, WATER_END);
         let vehicle = self.nearest_vehicle(self.geometry.block_centers[block], now);
-        self.extend_vehicle(vehicle, now);
-        let ready = self.vehicle_ready_at_block(vehicle, block, lane);
-        let mut keys = self.retrieve(container, slot, lane, WATER_END, now, ready);
-        let loaded = self.block_cranes[block].free();
-        self.lanes[block][WATER_END][lane] = loaded + 5.0;
+        let stand = self.transfer_point(block, lane, WATER_END).x;
+        let drive = self.drive_to_yard(vehicle, stand, now);
+        let ready = drive[drive.len() - 1];
+        let turn = half_turns(&[ready]);
+        let mut keys = self.retrieve(container, slot, lane, WATER_END, now, ready.t);
+        let loaded = self.block_cranes[block].free().max(ready.t);
 
         let berth = self.day.ships[ship].keys[4].at;
         let x = berth.x + cell.x;
-        self.extend_vehicle(vehicle, loaded);
-        let ride = self.vehicle_to_quay_from(vehicle, x);
-        keys.extend(as_load(&ride));
+        let ride = self.drive_to_quay(vehicle, x, loaded, loaded);
+        self.lanes[block][WATER_END][lane] = ride[0].t + 5.0;
+        keys.extend(as_load(&ride, turn));
         let under_crane = Point {
             x,
             y: LOAD_HEIGHT,
             z: QUAY_LANE,
         };
-        let arrival = ride.last().map_or(loaded, |key| key.t);
-        let pick = self.quay_cranes[crane].reach(under_crane, arrival);
+        let arrival = ride[ride.len() - 1];
+        let pick = self.quay_cranes[crane].reach(under_crane, arrival.t);
         self.quay_cranes[crane].approach(under_crane, pick);
         let target = Point {
             x,
             y: cell.y,
             z: berth.z + cell.z,
         };
-        let path = self.quay_cranes[crane].carry(target, ALONG, 0.0);
-        self.extend_vehicle(vehicle, path[0].t + 5.0);
+        let path = self.quay_cranes[crane].carry(target, arrival.heading + turn, 0.0);
+        self.park(vehicle, path[0].t + 5.0);
         keys.extend(path);
         self.records[container].mark(Stage::Loaded, keys[keys.len() - 1].t);
         self.ship_loads[ship].push(container);
@@ -937,7 +957,32 @@ impl Simulator {
         self.push_move(MoveKind::Export, container, Place::Yard { slot }, to, keys);
     }
 
-    // --- Vehicles between quay and yard ---------------------------------------------------
+    // --- Vehicles -------------------------------------------------------------------------
+
+    fn path_of(&mut self, vehicle: Vehicle) -> &mut Vec<Key> {
+        match vehicle {
+            Vehicle::Carrier(index) => &mut self.day.vehicles[index],
+            Vehicle::Tractor(index) => &mut self.day.tractors[index],
+            Vehicle::Truck(index) => &mut self.day.trucks[index],
+        }
+    }
+
+    /// Drives as soon as the way is free, but not before `earliest`. Returns the trip from its
+    /// departure to its end.
+    fn travel(&mut self, vehicle: Vehicle, route: &Route, earliest: f64) -> Vec<Key> {
+        let path = self.path_of(vehicle);
+        let last = path[path.len() - 1];
+        let start = Key {
+            t: last.t.max(earliest),
+            ..last
+        };
+        let trip = self
+            .traffic
+            .plan(vehicle.number(), vehicle.build(), start, route);
+        let path = self.path_of(vehicle);
+        path.extend(&trip[usize::from(trip[0].t <= last.t)..]);
+        trip
+    }
 
     fn vehicle_last(&self, vehicle: usize) -> Key {
         let keys = &self.day.vehicles[vehicle];
@@ -947,7 +992,7 @@ impl Simulator {
     fn nearest_vehicle(&self, x: f64, wanted: f64) -> usize {
         let cost = |vehicle: usize| {
             let last = self.vehicle_last(vehicle);
-            let arrival = last.t.max(0.0) + (last.at.x - x).abs() / VEHICLE_SPEED;
+            let arrival = last.t.max(0.0) + 40.0 + (last.at.x - x).abs() / VEHICLE_SPEED;
             // Vehicles that are ready in time count by distance, others by their delay.
             (arrival - wanted).max(0.0) * 10.0 + (last.at.x - x).abs()
         };
@@ -956,82 +1001,52 @@ impl Simulator {
             .unwrap_or(0)
     }
 
-    fn extend_vehicle(&mut self, vehicle: usize, until: f64) {
+    /// From the yard to the lane behind the quay cranes, there not much earlier than `wanted`.
+    fn drive_to_quay(&mut self, vehicle: usize, x: f64, now: f64, wanted: f64) -> Vec<Key> {
+        self.free_parking(vehicle);
         let last = self.vehicle_last(vehicle);
-        if until > last.t {
-            self.day.vehicles[vehicle].push(Key { t: until, ..last });
+        let route = roads::quay_to_yard(x, last.at.x).reversed();
+        let trip = traffic::follow(Build::Carrier, last, &route);
+        let duration = trip[trip.len() - 1].t - last.t;
+        self.travel(
+            Vehicle::Carrier(vehicle),
+            &route,
+            now.max(wanted - duration),
+        )
+    }
+
+    /// From a parking place to a lane of a block.
+    fn drive_to_yard(&mut self, vehicle: usize, x: f64, now: f64) -> Vec<Key> {
+        self.free_parking(vehicle);
+        let route = roads::yard_to_yard(self.vehicle_last(vehicle).at.x, x);
+        self.travel(Vehicle::Carrier(vehicle), &route, now)
+    }
+
+    fn free_parking(&mut self, vehicle: usize) {
+        for place in &mut self.parked {
+            if *place == Some(vehicle) {
+                *place = None;
+            }
         }
     }
 
-    fn append_drive(&mut self, vehicle: usize, stops: &[(f64, f64, f64)]) -> Vec<Key> {
-        let path = drive(self.vehicle_last(vehicle), stops);
-        self.day.vehicles[vehicle].extend(path.iter().copied());
-        path
-    }
-
-    /// Empty drive to the lane below a quay crane, not earlier than `wanted`.
-    /// Returns the arrival time.
-    fn vehicle_to_quay(&mut self, vehicle: usize, x: f64, wanted: f64) -> f64 {
-        let from = self.vehicle_last(vehicle);
-        let trip = drive(from, &quay_stops(from, x));
-        let duration = trip.last().map_or(0.0, |key| key.t - from.t);
-        self.extend_vehicle(vehicle, wanted - duration);
-        self.vehicle_to_quay_from(vehicle, x)
-            .last()
-            .map_or(0.0, |key| key.t)
-    }
-
-    fn vehicle_to_quay_from(&mut self, vehicle: usize, x: f64) -> Vec<Key> {
-        let stops = quay_stops(self.vehicle_last(vehicle), x);
-        self.append_drive(vehicle, &stops)
-    }
-
-    fn block_stops(&self, from: Key, block: usize, lane: usize) -> Vec<(f64, f64, f64)> {
-        let x = self.geometry.block_centers[block] + TRANSFER_LANES[lane];
-        let drive_lane = DRIVE_LANES[usize::from(x > from.at.x)];
-        let side = if x > from.at.x { -10.0 } else { 10.0 };
-        let mut stops = leave_block(from, drive_lane);
-        stops.extend([
-            (from.at.x - side, drive_lane, ALONG),
-            (x + side, drive_lane, ALONG),
-            (x, drive_lane + 9.0, INLAND),
-            (x, WATERSIDE, INLAND),
-        ]);
-        stops
-    }
-
-    fn vehicle_to_block(
-        &mut self,
-        vehicle: usize,
-        block: usize,
-        lane: usize,
-        leave: f64,
-    ) -> Vec<Key> {
-        self.extend_vehicle(vehicle, leave);
-        let mut stops = self.block_stops(self.vehicle_last(vehicle), block, lane);
-        let end = stops.split_off(stops.len() - 1);
-        let mut path = self.append_drive(vehicle, &stops);
-        // Wait in front of the lane while another vehicle uses it.
-        let free = self.lanes[block][WATER_END][lane];
+    /// Makes room for the next vehicle and waits at the nearest free place. Returns the time
+    /// of the departure.
+    fn park(&mut self, vehicle: usize, t: f64) -> f64 {
         let last = self.vehicle_last(vehicle);
-        if free > last.t {
-            self.extend_vehicle(vehicle, free);
-            path.push(self.vehicle_last(vehicle));
-        }
-        path.extend(self.append_drive(vehicle, &end));
-        path
-    }
-
-    fn vehicle_ready_at_block(&mut self, vehicle: usize, block: usize, lane: usize) -> f64 {
-        let leave = self.vehicle_last(vehicle).t;
-        self.vehicle_to_block(vehicle, block, lane, leave)
-            .last()
-            .map_or(leave, |key| key.t)
-    }
-
-    fn release_vehicle(&mut self, vehicle: usize, block: usize, lane: usize, t: f64) {
-        self.extend_vehicle(vehicle, t);
-        self.lanes[block][WATER_END][lane] = t + 5.0;
+        let way = |place: usize| (self.geometry.parking[place] - last.at.x).abs();
+        let place = (0..self.parked.len())
+            .filter(|&place| self.parked[place].is_none())
+            .min_by(|&a, &b| way(a).total_cmp(&way(b)))
+            .expect("there is a parking place for every vehicle");
+        self.parked[place] = Some(vehicle);
+        let x = self.geometry.parking[place];
+        let route = if last.at.z > QUAY_LANE + 1.0 {
+            roads::yard_to_yard(last.at.x, x)
+        } else {
+            roads::quay_to_yard(last.at.x, x)
+        };
+        self.travel(Vehicle::Carrier(vehicle), &route, t)[0].t
     }
 
     // --- Yard -----------------------------------------------------------------------------
@@ -1241,24 +1256,9 @@ fn sail(from: Key, x: f64, z: f64, speed: f64) -> Key {
     ship_key(from.t + way / speed, x, z)
 }
 
-/// A vehicle at a block first drives straight out of its lane.
-fn leave_block(from: Key, drive_lane: f64) -> Vec<(f64, f64, f64)> {
-    if from.at.z > DRIVE_LANES[1] + 5.0 {
-        vec![(from.at.x, drive_lane + 9.0, INLAND)]
-    } else {
-        Vec::new()
-    }
-}
-
-fn quay_stops(from: Key, x: f64) -> Vec<(f64, f64, f64)> {
-    let lane = DRIVE_LANES[usize::from(x > from.at.x)];
-    let side = if x > from.at.x { -12.0 } else { 12.0 };
-    let mut stops = leave_block(from, lane);
-    stops.extend([
-        (from.at.x - side * 0.8, lane, ALONG),
-        (x + side * 2.0, lane, ALONG),
-        (x + side, QUAY_LANE + 2.0, ALONG),
-        (x, QUAY_LANE, ALONG),
-    ]);
-    stops
+/// Turn between a vehicle and its load, so that the container has the heading of the yard at
+/// the end of the trip.
+fn half_turns(trip: &[Key]) -> f64 {
+    let heading = trip[trip.len() - 1].heading;
+    -(heading / std::f64::consts::PI).round() * std::f64::consts::PI
 }

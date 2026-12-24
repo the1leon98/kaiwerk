@@ -32,3 +32,56 @@ export function addModel(
   addMesh(parent, model.dark, paints.dark);
   addMesh(parent, model.lamps, paints.lamps, false);
 }
+
+/** Roof and walls that can fade away, so that the inside can be seen. */
+export class Cover {
+  readonly paints: Paints;
+  readonly walls: THREE.Material;
+  opacity = 1;
+  private readonly pairs: [copy: THREE.Material, source: THREE.Material][];
+
+  constructor(
+    private readonly group: THREE.Object3D,
+    sources: Paints,
+    walls: THREE.Material,
+  ) {
+    const [steel, dark, lamps] = [
+      sources.steel.clone(),
+      sources.dark.clone(),
+      sources.lamps.clone(),
+    ];
+    this.paints = { steel, dark, lamps };
+    this.walls = walls.clone();
+    this.pairs = [
+      [steel, sources.steel],
+      [dark, sources.dark],
+      [lamps, sources.lamps],
+      [this.walls, walls],
+    ];
+  }
+
+  /** The own materials follow the colours of the shared ones. */
+  copyColors(): void {
+    for (const [copy, source] of this.pairs) {
+      (copy as THREE.MeshBasicMaterial).color.copy((source as THREE.MeshBasicMaterial).color);
+    }
+  }
+
+  set(opacity: number): void {
+    if (opacity === this.opacity) return;
+    this.opacity = opacity;
+    this.group.visible = opacity > 0;
+    for (const [material] of this.pairs) {
+      material.transparent = opacity < 1;
+      material.opacity = opacity;
+    }
+    // Let the sun in as soon as the roof opens.
+    this.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) object.castShadow = opacity > 0.6;
+    });
+  }
+
+  dispose(): void {
+    for (const [material] of this.pairs) material.dispose();
+  }
+}

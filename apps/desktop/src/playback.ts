@@ -18,8 +18,8 @@ export interface Pose {
   heading: number;
 }
 
-/** Position on a path at a given time. Before and after the path its ends apply. */
-export function sample(keys: Key[], time: number): Pose {
+/** Index of the last key frame that is not later than a time. */
+function keyAt(keys: Key[], time: number): number {
   let low = 0;
   let high = keys.length - 1;
   while (low < high) {
@@ -27,12 +27,78 @@ export function sample(keys: Key[], time: number): Pose {
     if ((keys[middle]?.[0] ?? 0) <= time) low = middle;
     else high = middle - 1;
   }
-  const a = keys[low];
+  return low;
+}
+
+/** Place between two key frames. A change of the heading while driving means an arc. */
+export function between(a: Key, b: Key, share: number): Pose {
+  const turn = b[4] - a[4];
+  const [dx, dz] = [b[1] - a[1], b[3] - a[3]];
+  let [sin, cos] = [0, share];
+  if (Math.abs(turn) > 1e-6) {
+    // Shorter chord of the same circle, turned back by the part that is still missing.
+    const part = Math.sin((turn * share) / 2) / Math.sin(turn / 2);
+    sin = Math.sin(((share - 1) * turn) / 2) * part;
+    cos = Math.cos(((share - 1) * turn) / 2) * part;
+  }
+  return {
+    x: a[1] + dx * cos + dz * sin,
+    y: a[2] + (b[2] - a[2]) * share,
+    z: a[3] + dz * cos - dx * sin,
+    heading: a[4] + turn * share,
+  };
+}
+
+/** Position on a path at a given time. Before and after the path its ends apply. */
+export function sample(keys: Key[], time: number): Pose {
+  const index = keyAt(keys, time);
+  const a = keys[index];
   if (!a) throw new Error('A path needs at least one key frame');
-  const b = keys[low + 1];
-  const share = b && time > a[0] ? (time - a[0]) / (b[0] - a[0]) : 0;
-  const mix = (i: 1 | 2 | 3 | 4) => (b ? a[i] + (b[i] - a[i]) * share : a[i]);
-  return { x: mix(1), y: mix(2), z: mix(3), heading: mix(4) };
+  const b = keys[index + 1];
+  if (!b || time <= a[0]) return { x: a[1], y: a[2], z: a[3], heading: a[4] };
+  return between(a, b, (time - a[0]) / (b[0] - a[0]));
+}
+
+/** Distances from the middle of the container, see traffic.rs in the core. */
+const AXLES = 4.3;
+export const JOINT = 5.1;
+/** The tractor turns in and out over this distance. */
+const STEERING = 7;
+
+/** Curvature of the path of the trailer axles between two key frames, and its length. */
+function bend(a: Key, b: Key): [number, number] {
+  const dx = b[1] - a[1] - (Math.sin(b[4]) - Math.sin(a[4])) * AXLES;
+  const dz = b[3] - a[3] - (Math.cos(b[4]) - Math.cos(a[4])) * AXLES;
+  const chord = Math.hypot(dx, dz);
+  if (chord < 1e-6) return [0, 0];
+  const turn = b[4] - a[4];
+  const middle = (a[4] + b[4]) / 2;
+  const sign = Math.sign(dx * Math.sin(middle) + dz * Math.cos(middle));
+  const length = Math.abs(turn) < 1e-6 ? chord : (chord * turn) / 2 / Math.sin(turn / 2);
+  return [(sign * turn) / length, length];
+}
+
+/** Angle between tractor and trailer. A trailer only follows an arc behind a turned tractor. */
+export function jointAngle(keys: Key[], time: number): number {
+  const index = keyAt(keys, time);
+  const [a, b] = [keys[index], keys[index + 1]];
+  if (!a || time < a[0]) return 0;
+  const share = b ? (time - a[0]) / (b[0] - a[0]) : 0;
+  let sum = 0;
+  for (const step of [1, -1]) {
+    let left = STEERING / 2;
+    for (let i = index; left > 0; i += step) {
+      const [from, to] = [keys[i], keys[i + 1]];
+      if (!from || (!to && step > 0)) break;
+      if (!to) continue;
+      const [curve, length] = bend(from, to);
+      const part = i !== index ? 1 : step > 0 ? 1 - share : share;
+      const way = Math.min(length * part, left);
+      sum += curve * way;
+      left -= way;
+    }
+  }
+  return Math.atan(((JOINT + AXLES) * sum) / STEERING);
 }
 
 export function startOf(keys: Key[]): number {

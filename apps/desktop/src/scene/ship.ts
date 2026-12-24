@@ -134,13 +134,6 @@ export function shipHull(ship: ShipClass): THREE.BufferGeometry {
   return merge(parts);
 }
 
-/** Edge of the deck, drawn as a glowing line. */
-export function shipRim(ship: ShipClass): number[] {
-  const points = outline(0.5, sizesOf(ship));
-  const first = points[0];
-  return [...points, ...(first ? [first] : [])].flatMap(({ x, y, z }) => [x, y + 0.12, z]);
-}
-
 interface Parts {
   paint: THREE.BufferGeometry[];
   dark: THREE.BufferGeometry[];

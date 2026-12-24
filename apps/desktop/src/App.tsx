@@ -122,7 +122,10 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         focus={focus}
         onSelect={setSelection}
         onShow={selectAndShow}
-        onArea={(type) => setFocus({ type })}
+        onArea={(type) => {
+          setSelection(null);
+          setFocus({ type, building: true });
+        }}
         onTick={setSummary}
       />
       <TopBar
@@ -177,15 +180,17 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
           onContainer={(index) => selectAndShow({ type: 'container', index })}
         />
       )}
-      {(!selection || selection.type === 'container') && isArea(focus.type) && (
-        <AreaPanel
-          t={t}
-          language={language}
-          playback={playback}
-          summary={summary}
-          area={focus.type}
-        />
-      )}
+      {(!selection || selection.type === 'container') &&
+        isArea(focus.type) &&
+        !('building' in focus && focus.building) && (
+          <AreaPanel
+            t={t}
+            language={language}
+            playback={playback}
+            summary={summary}
+            area={focus.type}
+          />
+        )}
       <PlayBar
         t={t}
         summary={summary}

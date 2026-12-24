@@ -1,6 +1,8 @@
 import type { Geometry } from '../model';
 import { box, cylinder, merge, profile, railing, type Model } from './shapes';
 
+/** Distance of the front crane rail from the lane where trucks stop. */
+export const RAIL_CRANE_FRONT = 4.8;
 const SIDES = [-1, 1] as const;
 
 /** Tracks with sleepers, crane rails and a buffer stop at the closed end. */
@@ -23,7 +25,8 @@ export function railwaySite({ tracks, railLane, quayHalf }: Geometry): Model {
     lamps.push(box([0.1, 0.3, 0.3], [from + 0.45, 1.8, z]));
   }
   const last = tracks.at(-1) ?? 0;
-  for (const z of [railLane - 4, last + 4]) paint.push(box([460, 0.12, 0.3], [60, 0.08, z], 1.4));
+  for (const z of [railLane + RAIL_CRANE_FRONT, last + 4])
+    paint.push(box([460, 0.12, 0.3], [60, 0.08, z], 1.4));
   // Signals and a small building for the shunters.
   for (const z of tracks) {
     paint.push(cylinder('y', 0.1, 4.6, [quayHalf - 360, 2.3, z + 2.4], 1.2, 8));

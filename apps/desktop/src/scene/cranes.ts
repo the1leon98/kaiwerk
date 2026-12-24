@@ -3,7 +3,7 @@ import { beam, box, cylinder, merge, railing, type Model } from './shapes';
 /** Height of the trolley rails of a quay crane. */
 export const QUAY_TROLLEY = 46.4;
 /** The boom reaches over the widest ship. */
-const BOOM = [-74, 40] as const;
+const BOOM = [-74, 44] as const;
 const SEA_LEG = 5;
 const LAND_LEG = 29;
 const SIDES = [-1, 1] as const;
@@ -62,15 +62,15 @@ export function quayCraneFrame(): Model {
   for (const z of [26, 29, 32]) dark.push(box([9.1, 1.4, 1.8], [0, 54, z], 0.7));
   paint.push(...railing([-4.8, 56.2, 23.6], [4.8, 56.2, 23.6], 0.85));
 
-  // Stairs up one leg.
+  // Stairs up one leg, on the side of the water, so they are not in the way of vehicles.
   for (let level = 0; level < 8; level += 1) {
     const y = 3 + level * 5.5;
-    const [from, to] = level % 2 === 0 ? [30.5, 35] : [35, 30.5];
+    const [from, to] = level % 2 === 0 ? [27.4, 23] : [23, 27.4];
     paint.push(beam([10.9, y, from], [10.9, y + 5.5, to], 0.45, 0.72));
     paint.push(box([1.7, 0.18, 1.6], [10.6, y + 5.5, to], 0.7));
     paint.push(...railing([11.4, y + 5.5, to - 0.8], [11.4, y + 5.5, to + 0.8], 0.85));
   }
-  for (const z of [30.4, 35.6]) paint.push(box([0.24, 45, 0.24], [11.4, 25, z], 0.72));
+  for (const z of [27.6, 22.4]) paint.push(box([0.24, 45, 0.24], [11.4, 25, z], 0.72));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }
 
@@ -119,8 +119,8 @@ export function blockCraneFrame(span: number, height: number): Model {
     paint.push(...railing([-half, height + 0.3, end * 5.4], [half, height + 0.3, end * 5.4], 0.85));
   }
   // Switch cabinet at one leg.
-  paint.push(box([1.7, 2.7, 4.6], [half + 1.5, 3.4, 0], 1.05));
-  dark.push(box([0.1, 1.5, 3], [half + 2.36, 3.5, 0], 0.8));
+  paint.push(box([0.8, 2.7, 4.6], [half + 1, 3.4, 0], 1.05));
+  dark.push(box([0.1, 1.5, 3], [half + 1.42, 3.5, 0], 0.8));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }
 
@@ -139,32 +139,35 @@ export function blockTrolley(height: number): Model {
   };
 }
 
-/** Crane over the railway tracks. It drives along x, its legs stand beside the tracks. */
+/**
+ * Crane over the railway tracks. It drives along x, its legs stand beside the tracks. Trucks stop
+ * below the part that sticks out, containers swing through between the legs.
+ */
 export function railCraneFrame(depth: number, height: number): Model {
   const paint = [];
   const dark = [];
   const lamps = [];
   for (const end of SIDES) {
     const z = (end * depth) / 2;
-    paint.push(box([13, 1, 1.1], [0, 1.8, z], 0.9), box([11, 1, 1], [0, height - 0.8, z], 0.92));
+    paint.push(box([19, 1, 1.1], [0, 1.8, z], 0.9), box([16, 1, 1], [0, height - 0.8, z], 0.92));
     for (const side of SIDES) {
-      paint.push(beam([side * 5.4, 2, z], [side * 4.4, height, z], 1));
-      paint.push(box([3, 0.7, 0.9], [side * 5.3, 0.95, z], 0.6));
+      paint.push(beam([side * 8, 2, z], [side * 7.4, height, z], 1));
+      paint.push(box([3, 0.7, 0.9], [side * 7.9, 0.95, z], 0.6));
       for (const offset of [-0.9, 0.9]) {
-        dark.push(cylinder('z', 0.42, 0.4, [side * 5.3 + offset, 0.45, z], 0.5));
+        dark.push(cylinder('z', 0.42, 0.4, [side * 7.9 + offset, 0.45, z], 0.5));
       }
     }
     lamps.push(box([0.8, 0.25, 0.8], [0, height - 1, z * 0.6]));
   }
   for (const side of SIDES) {
     // The girders stick out on both sides.
-    paint.push(box([1.1, 1.9, depth + 14], [side * 4.4, height + 0.2, 0]));
-    paint.push(box([0.9, 0.12, depth + 13], [side * 5.5, height + 0.5, 0], 0.6));
-    const x = side * 5.9;
-    const end = depth / 2 + 6.4;
+    paint.push(box([1.1, 1.9, depth + 15], [side * 7.4, height + 0.2, 0]));
+    paint.push(box([0.9, 0.12, depth + 14], [side * 8.5, height + 0.5, 0], 0.6));
+    const x = side * 8.9;
+    const end = depth / 2 + 6.9;
     paint.push(...railing([x, height + 0.6, -end], [x, height + 0.6, end], 0.85));
   }
-  paint.push(box([3, 2.6, 3], [5.6, 3.4, depth / 2 + 1.6], 1.05));
+  paint.push(box([3, 2.6, 3], [8.6, 3.4, depth / 2 + 1.6], 1.05));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }
 
@@ -172,7 +175,7 @@ export function railTrolley(height: number): Model {
   const y = height + 1.4;
   return {
     paint: merge([
-      box([9.4, 0.6, 4.2], [0, y, 0], 0.85),
+      box([15.4, 0.6, 4.2], [0, y, 0], 0.85),
       box([3.2, 1.6, 3], [1.8, y + 1, 0], 1.05),
       cylinder('z', 0.7, 3, [-2, y + 0.9, 0], 0.65),
     ]),

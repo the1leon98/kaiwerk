@@ -1,5 +1,5 @@
 import type { Geometry } from '../model';
-import { beam, box, cylinder, flatRoof, merge, railing, type Model } from './shapes';
+import { box, cylinder, flatRoof, merge, railing, type Model } from './shapes';
 
 const SIDES = [-1, 1] as const;
 
@@ -128,12 +128,11 @@ export function customsSite(geometry: Geometry): Model {
   }
 
   // Fence around the customs area.
-  const [x0, x1, z0, z1] = [left - 128, right + 5, 158, 292];
+  const [x0, x1, z0] = [from - 9, right + 5, 158];
   paint.push(
     ...railing([x0, 0, z0], [x1, 0, z0], 0.9),
-    ...railing([x0, 0, z0], [x0, 0, z1 - 34], 0.9),
+    ...railing([x0, 0, z0], [x0, 0, scannerLane - 14], 0.9),
   );
-  paint.push(beam([x0, 0, z1], [x0, 5, z1], 0.4, 1));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }
 

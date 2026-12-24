@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import type { Area } from '../src/journey';
 import type { DemoDay, Selection } from '../src/model';
 
 const demo = JSON.parse(readFileSync('fixtures/demo.json', 'utf8')) as DemoDay;
@@ -10,7 +11,7 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => window.kaiwerkScene !== undefined);
 });
 
-async function clickInScene(page: Page, selection: Selection) {
+async function clickInScene(page: Page, selection: Selection | Area) {
   const point = await page.evaluate(
     (item) => window.kaiwerkScene?.screenPosition(item) ?? null,
     selection,
@@ -115,5 +116,23 @@ test('every area has its own view', async ({ page }) => {
   for (const name of ['Kai', 'Lager', 'Zoll', 'Lagerhaus', 'Leerdepot', 'Bahn', 'Tor']) {
     await page.getByRole('button', { name, exact: true }).click();
     await expect(page.getByRole('region', { name, exact: true })).toBeVisible();
+  }
+});
+
+test('names are plain text and a click on a building zooms in', async ({ page }) => {
+  await expect(page.locator('.sign', { hasText: 'Lagerhaus' })).toBeVisible();
+  await expect(page.locator('.scene button')).toHaveCount(0);
+  for (const [area, name] of [
+    ['warehouse', 'Lagerhaus'],
+    ['customs', 'Zoll'],
+  ] as const) {
+    await clickInScene(page, area);
+    const button = page.getByRole('button', { name, exact: true });
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    // Only the camera moves. The numbers of the area open with the bar at the top.
+    await expect(page.getByRole('region', { name, exact: true })).toBeHidden();
+    await button.click();
+    await expect(page.getByRole('region', { name, exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Übersicht', exact: true }).click();
   }
 });

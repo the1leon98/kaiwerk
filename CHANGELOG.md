@@ -23,11 +23,17 @@ All notable changes to KAIWERK are listed here.
   forklifts.
 - Every container has its steps through the port, for example unloading, customs and gate. A selected
   container glows in yellow, and the panel on the left shows where it is and whether customs is finished.
+- Trucks, tractors and transport vehicles drive along real curves, swing out, reverse into their place and park.
+  They plan their way around each other and the cranes, and wait until it is free.
+- A click on a building zooms in to it, and its roof opens on the way.
 
 ### Changed
 - The dark appearance is the standard and shows the terminal on black. Color marks moving containers.
 - Detailed models of ships, cranes, trucks, transport vehicles and containers with real shadows. Light and
   dark greys separate them clearly, refrigerated containers are white.
+- Place names are plain text instead of buttons. Areas open with the bar at the top.
+- Calmer colors with much less glow. Ships no longer glow, only moving containers and their targets do.
+- The views of all areas show more of their surroundings.
 
 ### Fixed
 - Ships no longer overlap while they berth or leave.

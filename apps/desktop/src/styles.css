@@ -6,17 +6,18 @@
   --line: #2a3550;
   --text: #eef2fb;
   --muted: #9aa7c4;
+  --shade: rgb(2 3 6 / 90%);
   --hover: #26314a;
   --accent: #3f7bff;
   --on-accent: #ffffff;
-  --import: #4d9bff;
-  --export: #b47cff;
-  --truck: #1fe39b;
-  --rehandle: #ff6374;
-  --customs: #ff9142;
-  --rail: #3fd9ff;
-  --warehouse: #ff72db;
-  --selected: #ffe11a;
+  --import: #5a9ff2;
+  --export: #a985e6;
+  --truck: #45cc9a;
+  --rehandle: #ea6b7a;
+  --customs: #ec9850;
+  --rail: #55c2de;
+  --warehouse: #dc7cc2;
+  --selected: #f2cd2e;
   --free: #4c74ee;
   color-scheme: dark;
   font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -31,6 +32,7 @@
   --line: #ced1d6;
   --text: #17181a;
   --muted: #54575e;
+  --shade: rgb(255 255 255 / 90%);
   --hover: #ececee;
   --accent: #17181a;
   --on-accent: #ffffff;
@@ -222,63 +224,18 @@ input {
   pointer-events: none;
 }
 
-.ship-label {
-  position: absolute;
-  display: grid;
-  padding: 5px 10px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font-size: 12.5px;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-/* Signs of the areas in the scene */
+/* Names in the scene: only text, clicks go through to what is below */
 .sign {
   position: absolute;
-  padding: 5px 12px;
-  background: var(--solid);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  text-shadow:
+    0 0 3px var(--shade),
+    0 1px 6px var(--shade);
   white-space: nowrap;
-  cursor: pointer;
-  pointer-events: auto;
-}
-
-.sign::before {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 8px;
-  background: var(--area, var(--muted));
-  border-radius: 50%;
-  content: '';
-}
-
-.area-customs {
-  --area: var(--customs);
-}
-
-.area-warehouse {
-  --area: var(--warehouse);
-}
-
-.area-rail {
-  --area: var(--rail);
-}
-
-.area-gate {
-  --area: var(--truck);
-}
-
-.sign:hover {
-  background: var(--hover);
-}
-
-.ship-label span {
-  color: var(--muted);
 }
 
 /* Top */

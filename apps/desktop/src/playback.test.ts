@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { endOf, Playback, sample, startOf } from './playback';
+import type { Key } from './model';
+import { endOf, jointAngle, Playback, sample, startOf } from './playback';
 import { demo, small } from './testData';
 
 describe('path', () => {
@@ -10,6 +11,31 @@ describe('path', () => {
     expect(sample(keys, 4005).x).toBe(5);
     expect(sample(keys, 4020)).toEqual({ x: 10, y: 10, z: 0, heading: 0.5 });
     expect(sample(keys, 9999)).toEqual({ x: 10, y: 20, z: 0, heading: 1 });
+  });
+
+  // A quarter of a circle with a radius of 10 m, from heading 0 to a quarter turn.
+  const curve: Key[] = [
+    [0, 0, 0, 0, 0],
+    [10, 10, 0, 10, Math.PI / 2],
+  ];
+
+  it('drives along a circle when the heading changes', () => {
+    for (let time = 0; time <= 10; time += 1) {
+      const { x, z, heading } = sample(curve, time);
+      expect(Math.hypot(x - 10, z)).toBeCloseTo(10);
+      expect(heading).toBeCloseTo((time / 10) * (Math.PI / 2));
+    }
+  });
+
+  it('turns the tractor only in a curve', () => {
+    const straight: Key[] = [
+      [0, 0, 0, 0, 0],
+      [10, 0, 0, 50, 0],
+    ];
+    expect(jointAngle(straight, 5)).toBeCloseTo(0);
+    expect(jointAngle(curve, 5)).toBeGreaterThan(0.3);
+    const mirrored = curve.map(([t, x, y, z, h]): Key => [t, -x, y, z, -h]);
+    expect(jointAngle(mirrored, 5)).toBeCloseTo(-jointAngle(curve, 5));
   });
 });
 

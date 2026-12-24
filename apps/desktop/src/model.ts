@@ -38,6 +38,12 @@ export interface Geometry {
   landside: number;
   road: number;
   quayHalf: number;
+  /** Places in front of the yard where transport vehicles wait, given as x. */
+  parking: number[];
+  /** Bays next to the road where trucks turn around, given as x. */
+  turningBays: number[];
+  /** Parking places of the tractors as x and z. */
+  depot: [number, number][];
   /** Trucks stop here at the gate, given as x. */
   gate: number;
   lanesIn: number[];

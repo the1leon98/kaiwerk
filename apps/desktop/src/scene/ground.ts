@@ -90,11 +90,15 @@ function markings(geometry: Geometry, layout: Layout, half: number): THREE.Buffe
 
   // Rails of the quay cranes and driving lanes behind them.
   for (const z of [5, 29]) lines.push(box([half * 2, 0.08, 0.35], [0, 0.04, z], 0.45));
-  for (const z of [32.5, 42.5]) along(-half + 14, half - 14, z);
-  dashes(-half + 14, half - 14, 37.5);
+  for (const z of [31.4, 36.6, 49.4]) along(-half + 14, half - 14, z);
+  dashes(-half + 14, half - 14, 44);
+  // Waiting places of the transport vehicles.
+  for (const x of geometry.parking) {
+    for (const side of [-1, 1]) across(x + side * 2.2, waterside - 7, waterside + 7.5, 0.15);
+  }
 
   // Main road with arrows for the direction.
-  const roadEnd = warehouse[1] + 6;
+  const roadEnd = warehouse[1] + 20;
   for (const z of [road - 7, road + 7]) along(gate + 70, roadEnd, z);
   for (const z of [road - 7, road + 7]) along(-FAR, gate - 130, z);
   dashes(-FAR, gate - 130, road);
@@ -123,14 +127,21 @@ function markings(geometry: Geometry, layout: Layout, half: number): THREE.Buffe
   });
 
   // Way to customs and stopping place in front of the scanner.
-  for (const x of [302.5, 309.5]) across(x, scannerLane + 5, road - 9);
-  for (const z of [scannerLane - 3.4, scannerLane + 3.4]) along(scanner[1] + 2, 470, z);
+  for (const x of [293.5, 302.5]) across(x, scannerLane + 14, road - 9);
+  for (const z of [scannerLane - 3.4, scannerLane + 3.4]) along(scanner[1] + 2, 474, z);
   lines.push(box([0.6, 0.04, 6], [scanner[0] - 9, 0.03, scannerLane]));
   // Places in front of the warehouse doors.
   for (const x of warehouseDoors) {
     for (const side of [-1, 1]) across(x + side * 2.4, warehouseDock - 7, warehouseDock + 9);
   }
   // Parking places of the tractors.
-  for (let x = -502.5; x <= -372.5; x += 5) across(x, 264, 283);
+  for (const [x, z] of geometry.depot) {
+    for (const side of [-2.5, 2.5]) across(x + side, z - 8, z + 10);
+  }
+  // Bays for turning around.
+  for (const x of geometry.turningBays) {
+    for (const side of [-1, 1]) across(x + side * 2.2, landside - 7, landside + 10, 0.3);
+    along(x - 2.2, x + 2.2, landside - 7, 0.3);
+  }
   return lines;
 }

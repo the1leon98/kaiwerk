@@ -1,14 +1,26 @@
 #![allow(clippy::unwrap_used)]
 
 use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use kaiwerk_core::demo::{DEMO_SEED, demo_yard};
 use kaiwerk_core::geometry::{Geometry, Point};
 use kaiwerk_core::journey::{Check, STAGES, Stage, Trade};
+use kaiwerk_core::simulation::traffic::{Build, Footprint, footprints, pose};
 use kaiwerk_core::simulation::{Day, Key, MoveKind, Place, simulate};
 use kaiwerk_core::{ContainerSize, Yard};
 
-fn day(seed: u64, hours: u16) -> (Yard, Day) {
+type Simulated = (Yard, Day);
+type Shared = Arc<OnceLock<Arc<Simulated>>>;
+
+/// Several tests look at the same days, so every day is only simulated once.
+fn day(seed: u64, hours: u16) -> Arc<Simulated> {
+    static DAYS: LazyLock<Mutex<HashMap<(u64, u16), Shared>>> = LazyLock::new(Mutex::default);
+    let known = Arc::clone(DAYS.lock().unwrap().entry((seed, hours)).or_default());
+    Arc::clone(known.get_or_init(|| Arc::new(simulated(seed, hours))))
+}
+
+fn simulated(seed: u64, hours: u16) -> Simulated {
     let yard = demo_yard(seed).unwrap();
     let day = simulate(&yard, seed, hours);
     (yard, day)
@@ -73,21 +85,21 @@ fn replay(yard: &Yard, day: &Day) {
 #[test]
 fn every_move_follows_the_stacking_rules() {
     for seed in [DEMO_SEED, 1, 2, 3, 4, 5] {
-        let (yard, day) = day(seed, 24);
-        replay(&yard, &day);
+        let (yard, day) = &*day(seed, 24);
+        replay(yard, day);
     }
 }
 
 #[test]
 fn is_reproducible() {
-    let json = |seed| serde_json::to_string(&day(seed, 3).1).unwrap();
+    let json = |seed| serde_json::to_string(&simulated(seed, 3).1).unwrap();
     assert_eq!(json(7), json(7));
     assert_ne!(json(7), json(8));
 }
 
 #[test]
 fn time_never_runs_backwards_and_nothing_jumps() {
-    let (_, day) = day(DEMO_SEED, 24);
+    let day = &day(DEMO_SEED, 24).1;
     let check = |name: &str, keys: &[Key], max_speed: f64| {
         for pair in keys.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -127,7 +139,7 @@ fn time_never_runs_backwards_and_nothing_jumps() {
 
 #[test]
 fn moves_start_and_end_where_they_say() {
-    let (yard, day) = day(DEMO_SEED, 24);
+    let (yard, day) = &*day(DEMO_SEED, 24);
     let geometry = Geometry::new(yard.layout());
     for item in &day.moves {
         let size = yard.containers().get(item.container).map_or_else(
@@ -163,7 +175,7 @@ fn moves_start_and_end_where_they_say() {
 
 #[test]
 fn a_day_contains_all_kinds_of_work() {
-    let (_, day) = day(DEMO_SEED, 24);
+    let day = &day(DEMO_SEED, 24).1;
     let count = |kind| day.moves.iter().filter(|m| m.kind == kind).count();
     let counts = [
         count(MoveKind::Import),
@@ -223,7 +235,7 @@ fn at(keys: &[Key], t: f64) -> Point {
 #[test]
 fn ships_never_touch_each_other() {
     for seed in [DEMO_SEED, 1, 2, 3] {
-        let (_, day) = day(seed, 24);
+        let day = &day(seed, 24).1;
         for (index, a) in day.ships.iter().enumerate() {
             for b in &day.ships[index + 1..] {
                 let class = |kind| day.ship_classes.iter().find(|c| c.kind == kind).unwrap();
@@ -254,7 +266,7 @@ fn ships_never_touch_each_other() {
 
 #[test]
 fn quay_cranes_keep_their_distance() {
-    let (_, day) = day(DEMO_SEED, 24);
+    let day = &day(DEMO_SEED, 24).1;
     for pair in day.quay_cranes.windows(2) {
         for step in 0..8640 {
             let t = f64::from(step) * 10.0;
@@ -267,7 +279,7 @@ fn quay_cranes_keep_their_distance() {
 #[test]
 fn steps_of_a_container_follow_each_other() {
     for seed in [DEMO_SEED, 1, 2] {
-        let (_, day) = day(seed, 24);
+        let day = &day(seed, 24).1;
         for (index, cargo) in day.cargo.iter().enumerate() {
             let mut last = i64::MIN;
             let mut open = false;
@@ -294,7 +306,7 @@ fn steps_of_a_container_follow_each_other() {
 
 #[test]
 fn nothing_leaves_before_customs_and_shipping_line_agree() {
-    let (_, day) = day(DEMO_SEED, 24);
+    let day = &day(DEMO_SEED, 24).1;
     let time = |container: usize, stage: Stage| {
         day.cargo[container]
             .steps
@@ -326,7 +338,7 @@ fn nothing_leaves_before_customs_and_shipping_line_agree() {
 
 #[test]
 fn pallets_are_never_in_two_places() {
-    let (_, day) = day(DEMO_SEED, 24);
+    let day = &day(DEMO_SEED, 24).1;
     let warehouse = &day.warehouse;
     let mut places = std::collections::HashSet::new();
     for lot in &warehouse.lots {
@@ -346,4 +358,116 @@ fn pallets_are_never_in_two_places() {
         }
     }
     assert!(warehouse.lots.iter().any(|lot| lot.container.is_some()));
+}
+
+/// Every vehicle of the day with its build and its path.
+fn vehicles(day: &Day) -> Vec<(String, Build, &[Key])> {
+    let mut list: Vec<(String, Build, &[Key])> = Vec::new();
+    for (name, build, paths) in [
+        ("carrier", Build::Carrier, &day.vehicles),
+        ("tractor", Build::Truck, &day.tractors),
+        ("truck", Build::Truck, &day.trucks),
+    ] {
+        for (index, keys) in paths
+            .iter()
+            .enumerate()
+            .filter(|(_, keys)| !keys.is_empty())
+        {
+            list.push((format!("{name} {index}"), build, keys));
+        }
+    }
+    list
+}
+
+/// The wheels roll: what stands on the axles never moves sideways and never turns on the spot.
+#[test]
+fn vehicles_never_slide_sideways() {
+    let day = &day(DEMO_SEED, 24).1;
+    for (name, build, keys) in vehicles(day) {
+        for pair in keys.windows(2) {
+            for part in 0..4 {
+                let time = |i: i32| pair[0].t + (pair[1].t - pair[0].t) * f64::from(i) / 4.0;
+                let (a, b) = (pose(keys, time(part)), pose(keys, time(part + 1) - 1e-6));
+                let axles = |key: &Key| {
+                    let back = build.axles();
+                    (
+                        key.at.x - key.heading.sin() * back,
+                        key.at.z - key.heading.cos() * back,
+                    )
+                };
+                let (from, to) = (axles(&a), axles(&b));
+                let (dx, dz) = (to.0 - from.0, to.1 - from.1);
+                let middle = f64::midpoint(a.heading, b.heading);
+                let sideways = (dx * middle.cos() - dz * middle.sin()).abs();
+                assert!(
+                    sideways < 0.02,
+                    "{name} slides {sideways:.2} m at {:.0}",
+                    a.t
+                );
+                let turn = (b.heading - a.heading).abs();
+                assert!(
+                    turn * (build.radius() - 0.1) <= dx.hypot(dz) + 0.05,
+                    "{name} turns on the spot at {:.0}",
+                    a.t
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn vehicles_never_touch_each_other_or_a_crane() {
+    for seed in [DEMO_SEED, 1, 2] {
+        let (yard, day) = &*day(seed, 24);
+        let geometry = Geometry::new(yard.layout());
+        let fleet = vehicles(day);
+        // Legs of the block cranes, which only drive along their rails.
+        let rails = 8.0 * geometry.row / 2.0 + 2.4;
+        for step in 0..28_800 {
+            let t = f64::from(step) * 3.0;
+            let mut cells: HashMap<(i32, i32), Vec<(usize, Footprint)>> = HashMap::new();
+            for (index, (name, build, keys)) in fleet.iter().enumerate() {
+                let there =
+                    !name.starts_with("truck") || (keys[0].t <= t && t <= keys[keys.len() - 1].t);
+                if !there {
+                    continue;
+                }
+                for shape in footprints(*build, keys, t) {
+                    if name.starts_with("carrier") {
+                        assert!(
+                            shape.z - shape.half_width > 30.5,
+                            "{name} below a quay crane"
+                        );
+                    }
+                    for (block, center) in geometry.block_centers.iter().enumerate() {
+                        if (center - shape.x).abs() > 30.0 {
+                            continue;
+                        }
+                        let crane = pose(&day.block_cranes[block], t).at.z;
+                        for side in [-1.0, 1.0] {
+                            let leg = Footprint {
+                                x: center + side * rails,
+                                z: crane,
+                                ahead: [0.0, 1.0],
+                                half_length: 6.0,
+                                half_width: 0.55,
+                            };
+                            assert!(!leg.touches(&shape), "{name} at crane {block} at {t}");
+                        }
+                    }
+                    let (x, z) = ((shape.x / 20.0) as i32, (shape.z / 20.0) as i32);
+                    for near in (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x + i, z + j))) {
+                        for (other, known) in cells.get(&near).into_iter().flatten() {
+                            assert!(
+                                *other == index || !known.touches(&shape),
+                                "{name} touches {} at {t} (seed {seed}): {shape:?} {known:?}",
+                                fleet[*other].0
+                            );
+                        }
+                    }
+                    cells.entry((x, z)).or_default().push((index, shape));
+                }
+            }
+        }
+    }
 }

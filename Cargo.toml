@@ -17,3 +17,7 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 unwrap_used = "warn"
+
+# The simulation of a whole day is too slow without optimisation.
+[profile.dev.package.kaiwerk-core]
+opt-level = 3

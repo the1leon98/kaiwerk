@@ -28,10 +28,10 @@ export function yardEquipment(geometry: Geometry, half: number, depth: number): 
   const masts: [number, number][] = [];
   centers.slice(1).forEach((right, index) => {
     const x = ((centers[index] ?? right) + right) / 2;
-    if (index % 2 === 0) masts.push([x, waterside + 4], [x, landside - 4]);
+    if (index % 2 === 0) masts.push([x, waterside + 13], [x, landside - 16]);
   });
   masts.push(
-    [306, 150],
+    [306, 180],
     [482, 120],
     [482, 290],
     [-360, 200],

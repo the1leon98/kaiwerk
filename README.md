@@ -28,8 +28,8 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 
 | | |
 |---|---|
-| **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays dark. |
-| **Follow every step** | Click a container to see its way through the port: unloading, storage, customs, release and pick-up, with times. Look into the customs area, the warehouse, the railway and the gate. |
+| **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays calm. |
+| **Follow every step** | Click a container to see its way through the port: unloading, storage, customs, release and pick-up, with times. Click a building to zoom in, and look into the customs area, the warehouse, the railway and the gate. |
 | **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
 | **Local first** | The simulation runs on your computer, without an external service. Planning will too. *(planned)* |
@@ -56,6 +56,10 @@ red is an extra move.*
 
 *Quay – everything at rest is grey, moving containers and their targets glow. The list on the left shows
 every running job, and the camera can follow a container.*
+
+![Articulated truck reversing below a yard crane](docs/screenshots/s02-truck.png)
+
+*Trucks – they drive in lanes, swing out, reverse below the crane and wait for each other.*
 
 ![Light appearance](docs/screenshots/s02-light.png)
 

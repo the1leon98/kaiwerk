@@ -71,14 +71,14 @@ export function areaGround(area: Area, geometry: Geometry): number[] | null {
 
 const OFFSETS: Record<Area, [number, number, number]> = {
   overview: [-950, 980, -1120],
-  quay: [-210, 170, -330],
-  yard: [-230, 210, -290],
-  customs: [-85, 125, 205],
-  warehouse: [-62, 88, 112],
-  depot: [-105, 95, -150],
-  rail: [-120, 80, 120],
-  gate: [-78, 52, 92],
-  top: [0, 1880, -1],
+  quay: [-330, 275, -500],
+  yard: [-350, 330, -440],
+  customs: [-125, 185, 290],
+  warehouse: [-105, 160, 200],
+  depot: [-165, 155, -235],
+  rail: [-210, 145, 205],
+  gate: [-125, 88, 150],
+  top: [0, 1920, -1],
 };
 
 export function areaView(area: Area, geometry: Geometry, aspect: number): View {

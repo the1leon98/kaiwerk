@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Carry, Geometry, Warehouse } from '../model';
 import { sample, type Playback } from '../playback';
-import { addModel, type Paints } from './meshes';
+import { addModel, Cover, type Paints } from './meshes';
 import { glowing, type Palette } from './palette';
 import { box, type Vec } from './shapes';
 import * as storehouse from './storehouse';
@@ -20,7 +20,8 @@ interface Forklift {
 
 /** The warehouse: closed from outside, open with racks, goods and forklifts from inside. */
 export class WarehouseView {
-  private readonly shell = new THREE.Group();
+  readonly shell = new THREE.Group();
+  readonly cover: Cover;
   private readonly inside = new THREE.Group();
   private readonly data: Warehouse;
   private readonly goods: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -36,6 +37,7 @@ export class WarehouseView {
     roughness: 0.5,
   });
   private selected: number | null = null;
+  open = false;
 
   constructor(
     scene: THREE.Scene,
@@ -45,7 +47,8 @@ export class WarehouseView {
     walls: THREE.Material,
   ) {
     this.data = playback.demo.day.warehouse;
-    addModel(this.shell, storehouse.storehouseShell(geometry), paints, walls);
+    this.cover = new Cover(this.shell, paints, walls);
+    addModel(this.shell, storehouse.storehouseShell(geometry), this.cover.paints, this.cover.walls);
     addModel(this.inside, storehouse.storehouseInside(geometry, this.data.racks), paints, walls);
     scene.add(this.shell, this.inside);
     this.inside.visible = false;
@@ -84,13 +87,9 @@ export class WarehouseView {
     });
   }
 
-  get open(): boolean {
-    return this.inside.visible;
-  }
-
+  /** The view goes inside. The roof opens on the way, see `cover`. */
   setOpen(open: boolean): void {
-    this.shell.visible = !open;
-    this.inside.visible = open;
+    this.open = open;
     this.update();
   }
 
@@ -100,6 +99,7 @@ export class WarehouseView {
   }
 
   setPalette(palette: Palette, dark: boolean): void {
+    this.cover.copyColors();
     const tones = palette.goods.map((value) => new THREE.Color(value));
     this.owners.forEach((lot, instance) => {
       const kind = this.data.lots[lot]?.goods ?? 0;
@@ -108,7 +108,7 @@ export class WarehouseView {
     if (this.goods.instanceColor) this.goods.instanceColor.needsUpdate = true;
     this.forkMaterial.color.set(palette.forklift);
     for (const [mesh, color, light] of [
-      [this.moved, palette.jobs.warehouse, 0.8],
+      [this.moved, palette.jobs.warehouse, 0.45],
       [this.chosen, palette.selected, 0.3],
     ] as const) {
       mesh.material.color.set(color);
@@ -119,7 +119,8 @@ export class WarehouseView {
 
   /** Places goods and forklifts for the current time. Nothing to do while nobody looks inside. */
   update(): void {
-    if (!this.open) return;
+    this.inside.visible = this.open || this.cover.opacity < 1;
+    if (!this.inside.visible) return;
     const { time } = this.playback;
     this.data.forklifts.forEach((keys, index) => {
       const lift = this.forklifts[index];
@@ -197,7 +198,7 @@ export class WarehouseView {
   }
 
   get targets(): THREE.Object3D[] {
-    return this.open ? [this.goods, this.chosen] : [this.shell];
+    return this.open ? [this.goods, this.chosen] : [];
   }
 
   /** Lot that was hit by the pointer. */
@@ -208,6 +209,7 @@ export class WarehouseView {
 
   dispose(): void {
     this.forkMaterial.dispose();
+    this.cover.dispose();
     for (const mesh of [this.goods, this.moved, this.chosen]) mesh.material.dispose();
   }
 }

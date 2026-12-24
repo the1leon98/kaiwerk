@@ -77,14 +77,7 @@ export function SceneView(props: Props) {
   useEffect(() => scene?.setTheme(theme), [scene, theme]);
   useEffect(() => scene?.setLayers(layers), [scene, layers]);
   useEffect(() => scene?.setSpeed(speed), [scene, speed]);
-  useEffect(
-    () =>
-      scene?.setTexts(
-        (status) => t(`ship${status}`),
-        (area) => t(`area${area}`),
-      ),
-    [scene, t],
-  );
+  useEffect(() => scene?.setTexts((area) => t(`area${area}`)), [scene, t]);
   useEffect(() => scene?.setSelection(selection), [scene, selection]);
   useEffect(() => scene?.focusOn(focus), [scene, focus]);
   useEffect(() => {

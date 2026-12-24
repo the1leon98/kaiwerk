@@ -14,13 +14,13 @@ pub const TIER: f64 = 2.64;
 /// Space between two blocks for crane rails.
 const BLOCK_GAP: f64 = 13.0;
 /// First bay of every block.
-pub const YARD_START: f64 = 72.0;
-/// Transport vehicles stop here under a quay crane.
-pub const QUAY_LANE: f64 = 17.0;
+pub const YARD_START: f64 = 85.0;
+/// Transport vehicles stop here, behind the legs of the quay cranes.
+pub const QUAY_LANE: f64 = 34.0;
 /// Two lanes along the quay, one for each direction.
-pub const DRIVE_LANES: [f64; 2] = [35.0, 40.0];
+pub const DRIVE_LANES: [f64; 2] = [41.5, 46.5];
 /// Transport vehicles hand over to the block crane here.
-pub const WATERSIDE: f64 = 60.0;
+pub const WATERSIDE: f64 = 73.0;
 /// Vehicles stand side by side in these lanes at both ends of a block.
 pub const TRANSFER_LANES: [f64; 3] = [0.0, -7.0, 7.0];
 /// Height of a container on a vehicle.
@@ -35,13 +35,13 @@ pub const GATE: f64 = -560.0;
 pub const LANES_IN: [f64; 3] = [3.5, 9.5, 15.5];
 pub const LANES_OUT: [f64; 2] = [-3.5, -9.5];
 /// Entrance and exit of the X-ray tunnel. Trucks drive through it slowly.
-pub const SCANNER: [f64; 2] = [322.0, 368.0];
+pub const SCANNER: [f64; 2] = [330.0, 376.0];
 pub const SCANNER_LANE: f64 = 262.0;
 /// Containers wait here for the result of the X-ray picture.
-pub const RESULT_BAYS: [f64; 4] = [392.0, 400.0, 408.0, 416.0];
+pub const RESULT_BAYS: [f64; 4] = [384.0, 392.0, 400.0, 408.0];
 pub const RESULT_Z: f64 = 238.0;
 /// Doors of the hall in which customs opens containers.
-pub const INSPECTION_DOORS: [f64; 4] = [436.0, 445.0, 454.0, 463.0];
+pub const INSPECTION_DOORS: [f64; 4] = [424.0, 433.0, 442.0, 451.0];
 pub const INSPECTION_Z: f64 = 222.0;
 /// Doors of the warehouse.
 pub const WAREHOUSE_DOORS: [f64; 8] = [500.0, 512.0, 524.0, 536.0, 548.0, 560.0, 572.0, 584.0];
@@ -78,6 +78,12 @@ pub struct Geometry {
     pub landside: f64,
     pub road: f64,
     pub quay_half: f64,
+    /// Places in front of the yard where transport vehicles wait for work.
+    pub parking: Vec<f64>,
+    /// Trucks turn around between two blocks, next to the road.
+    pub turning_bays: Vec<f64>,
+    /// Parking places of the tractors, as x and z.
+    pub depot: Vec<[f64; 2]>,
     pub gate: f64,
     pub lanes_in: [f64; 3],
     pub lanes_out: [f64; 2],
@@ -110,7 +116,7 @@ impl Geometry {
             .map(|i| widths[i])
             .sum();
         let mut before = 0.0;
-        let block_centers = widths
+        let block_centers: Vec<f64> = widths
             .iter()
             .enumerate()
             .map(|(index, own)| {
@@ -122,7 +128,23 @@ impl Geometry {
             .collect();
         let bays = layout.blocks.iter().map(|b| b.bays).max().unwrap_or(0);
         let yard_end = YARD_START + f64::from(bays) * BAY;
-        let road = yard_end + 36.0;
+        let road = yard_end + 44.0;
+        let landside = yard_end + 12.0;
+        let mut turning_bays: Vec<f64> = block_centers
+            .windows(2)
+            .map(|pair| f64::midpoint(pair[0], pair[1]))
+            .collect();
+        turning_bays.sort_by(f64::total_cmp);
+        let edge = width / 2.0 + 22.0;
+        let row = |from: f64, count: u32| (0..count).map(move |i| from + f64::from(i) * 6.0);
+        // Between the blocks and on both sides of the yard, with space for the workshop.
+        let parking = turning_bays
+            .iter()
+            .copied()
+            .chain(row(edge, 14))
+            .chain(row(-edge - 72.0, 4))
+            .chain(row(-edge - 210.0, 12))
+            .collect();
         Self {
             bay: BAY,
             row: ROW,
@@ -132,9 +154,14 @@ impl Geometry {
             width,
             block_centers,
             waterside: WATERSIDE,
-            landside: yard_end + 12.0,
+            landside,
             road,
             quay_half: QUAY_HALF,
+            parking,
+            turning_bays,
+            depot: (0..26)
+                .map(|i| [GATE + 60.0 + f64::from(i) * 5.0, landside - 20.0])
+                .collect(),
             gate: GATE,
             lanes_in: LANES_IN,
             lanes_out: LANES_OUT,
