@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import type { Carry, Geometry, Warehouse } from '../model';
 import { sample, type Playback } from '../playback';
-import { addModel, Cover, type Paints } from './meshes';
+import { addMesh, addModel, Cover, type Paints } from './meshes';
 import { glowing, type Palette } from './palette';
-import { box, type Vec } from './shapes';
-import * as storehouse from './storehouse';
+import { carriage, forklift, mastStage, stageHeights } from './forklift';
+import { goodsColor, goodsShapes, shapeOf } from './goods';
+import { offices, officeShell } from './offices';
+import type { Vec } from './shapes';
+import { storehouseInside, storehouseShell } from './storehouse';
 
 /** Distance of the forks from the middle of a forklift. */
 const FORKS = 2;
@@ -15,8 +18,10 @@ const GLOW_LIMIT = 80;
 interface Forklift {
   body: THREE.Group;
   forks: THREE.Mesh;
-  mast: THREE.Mesh;
+  stages: [outer: THREE.Mesh, inner: THREE.Mesh];
 }
+
+type Pallets = THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 
 /** The warehouse: closed from outside, open with racks, goods and forklifts from inside. */
 export class WarehouseView {
@@ -24,18 +29,18 @@ export class WarehouseView {
   readonly cover: Cover;
   private readonly inside = new THREE.Group();
   private readonly data: Warehouse;
-  private readonly goods: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  /** One mesh for every shape of goods. */
+  private readonly goods: Pallets[];
   /** Goods on forklifts and the selected goods glow. */
-  private readonly moved: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-  private readonly chosen: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  private readonly moved: Pallets[];
+  private readonly chosen: Pallets[];
   private readonly forklifts: Forklift[];
-  /** First instance of every lot, and the lot of every instance. */
+  /** First pallet of every lot, the lot of every pallet and its place in the mesh of its shape. */
   private readonly first: number[] = [];
   private readonly owners: number[] = [];
-  private readonly forkMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.5,
-  });
+  private readonly places: number[] = [];
+  /** Pallets of every shape. */
+  private readonly members: number[][] = [];
   private selected: number | null = null;
   open = false;
 
@@ -48,8 +53,12 @@ export class WarehouseView {
   ) {
     this.data = playback.demo.day.warehouse;
     this.cover = new Cover(this.shell, paints, walls);
-    addModel(this.shell, storehouse.storehouseShell(geometry), this.cover.paints, this.cover.walls);
-    addModel(this.inside, storehouse.storehouseInside(geometry, this.data.racks), paints, walls);
+    for (const model of [storehouseShell(geometry), officeShell(geometry)]) {
+      addModel(this.shell, model, this.cover.paints, this.cover.walls);
+    }
+    for (const model of [storehouseInside(geometry, this.data.racks), offices(geometry)]) {
+      addModel(this.inside, model, paints, walls);
+    }
     scene.add(this.shell, this.inside);
     this.inside.visible = false;
 
@@ -57,34 +66,44 @@ export class WarehouseView {
       this.first.push(this.owners.length);
       for (let pallet = 0; pallet < lot.at.length; pallet += 1) this.owners.push(index);
     });
-    const shape = storehouse.pallet();
-    const create = (count: number) => {
-      const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
-      const mesh = new THREE.InstancedMesh(shape, material, count);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      this.inside.add(mesh);
-      return mesh;
-    };
-    this.goods = create(this.owners.length);
-    this.moved = create(GLOW_LIMIT);
-    this.chosen = create(GLOW_LIMIT);
+    const shapes = goodsShapes();
+    this.members.push(...shapes.map(() => []));
+    this.owners.forEach((lot, pallet) => {
+      const own = this.members[this.shape(lot)] ?? [];
+      this.places[pallet] = own.length;
+      own.push(pallet);
+    });
+    const create = (count: (shape: number) => number) =>
+      shapes.map((shape, index) => {
+        const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
+        const mesh = new THREE.InstancedMesh(shape, material, count(index));
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        this.inside.add(mesh);
+        return mesh;
+      });
+    this.goods = create((shape) => this.members[shape]?.length ?? 0);
+    this.moved = create(() => GLOW_LIMIT);
+    this.chosen = create(() => GLOW_LIMIT);
 
-    const model = storehouse.forklift();
-    const forks = storehouse.forks();
-    const mast = box([0.8, 1, 0.1], [0, 0.5, 1.12], 0.9);
+    const model = forklift();
+    const [forks, outer, inner] = [carriage(), mastStage(false), mastStage(true)];
     this.forklifts = this.data.forklifts.map(() => {
-      const lift = {
-        body: new THREE.Group(),
-        forks: new THREE.Mesh(forks, this.forkMaterial),
-        mast: new THREE.Mesh(mast, this.forkMaterial),
+      const body = new THREE.Group();
+      addModel(body, model, paints);
+      const lift: Forklift = {
+        body,
+        forks: addMesh(body, forks, paints.color),
+        stages: [addMesh(body, outer, paints.color), addMesh(body, inner, paints.color)],
       };
-      addModel(lift.body, model, paints, this.forkMaterial);
-      lift.body.add(lift.forks, lift.mast);
-      this.inside.add(lift.body);
+      this.inside.add(body);
       return lift;
     });
+  }
+
+  private shape(lot: number): number {
+    return shapeOf(this.data.lots[lot]?.goods ?? 0);
   }
 
   /** The view goes inside. The roof opens on the way, see `cover`. */
@@ -100,20 +119,22 @@ export class WarehouseView {
 
   setPalette(palette: Palette, dark: boolean): void {
     this.cover.copyColors();
-    const tones = palette.goods.map((value) => new THREE.Color(value));
-    this.owners.forEach((lot, instance) => {
-      const kind = this.data.lots[lot]?.goods ?? 0;
-      this.goods.setColorAt(instance, tones[(kind * 5 + lot) % tones.length] ?? new THREE.Color());
+    this.goods.forEach((mesh, shape) => {
+      this.members[shape]?.forEach((pallet, place) => {
+        const lot = this.owners[pallet] ?? 0;
+        mesh.setColorAt(place, goodsColor(this.data.lots[lot]?.goods ?? 0, lot));
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     });
-    if (this.goods.instanceColor) this.goods.instanceColor.needsUpdate = true;
-    this.forkMaterial.color.set(palette.forklift);
-    for (const [mesh, color, light] of [
+    for (const [meshes, color, light] of [
       [this.moved, palette.jobs.warehouse, 0.45],
       [this.chosen, palette.selected, 0.3],
     ] as const) {
-      mesh.material.color.set(color);
-      mesh.material.emissive.copy(glowing(color, palette, 0.6));
-      mesh.material.emissiveIntensity = dark ? light : 0.3;
+      for (const { material } of meshes) {
+        material.color.set(color);
+        material.emissive.copy(glowing(color, palette, 0.6));
+        material.emissiveIntensity = dark ? light : 0.3;
+      }
     }
   }
 
@@ -130,7 +151,9 @@ export class WarehouseView {
       lift.body.rotation.y = pose.heading;
       const height = Math.max(0.05, pose.y - 0.1);
       lift.forks.position.y = height;
-      lift.mast.scale.y = Math.max(2.4, height + 1.2);
+      stageHeights(height).forEach((stage, index) => {
+        lift.stages[index]?.position.setY(stage);
+      });
     });
 
     const last = new Map<number, Carry>();
@@ -142,29 +165,41 @@ export class WarehouseView {
     }
     const matrix = new THREE.Matrix4();
     const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
-    let moved = 0;
-    let chosen = 0;
-    this.owners.forEach((lotIndex, instance) => {
+    const moved = this.moved.map(() => 0);
+    const chosen = this.chosen.map(() => 0);
+    /** Adds a glowing pallet while there is space for one. */
+    const show = (meshes: Pallets[], counts: number[], shape: number) => {
+      const count = counts[shape] ?? GLOW_LIMIT;
+      if (count >= GLOW_LIMIT) return;
+      meshes[shape]?.setMatrixAt(count, matrix);
+      counts[shape] = count + 1;
+    };
+    this.owners.forEach((lotIndex, pallet) => {
       const lot = this.data.lots[lotIndex];
-      const at = lot?.at[instance - (this.first[lotIndex] ?? 0)];
+      const at = lot?.at[pallet - (this.first[lotIndex] ?? 0)];
       if (!lot || !at) return;
-      const carry = last.get(instance);
+      const shape = this.shape(lotIndex);
+      const carry = last.get(pallet);
       const carried = carry !== undefined && time < carry.drop;
       const inRack = carry ? !carry.out && !carried : lot.container === null;
       const glows = lotIndex === this.selected;
       if (carried) {
         this.placeOnForks(matrix, carry, at, time);
-        if (glows && chosen < GLOW_LIMIT) this.chosen.setMatrixAt(chosen++, matrix);
-        else if (moved < GLOW_LIMIT) this.moved.setMatrixAt(moved++, matrix);
-      } else if (inRack && glows && chosen < GLOW_LIMIT) {
-        this.chosen.setMatrixAt(chosen++, matrix.makeTranslation(...at));
+        if (glows) show(this.chosen, chosen, shape);
+        else show(this.moved, moved, shape);
+      } else if (inRack && glows) {
+        matrix.makeTranslation(...at);
+        show(this.chosen, chosen, shape);
       }
       const rests = inRack && !glows;
-      this.goods.setMatrixAt(instance, rests ? matrix.makeTranslation(...at) : hidden);
+      this.goods[shape]?.setMatrixAt(
+        this.places[pallet] ?? 0,
+        rests ? matrix.makeTranslation(...at) : hidden,
+      );
     });
-    this.moved.count = moved;
-    this.chosen.count = chosen;
-    for (const mesh of [this.goods, this.moved, this.chosen]) {
+    this.moved.forEach((mesh, shape) => (mesh.count = moved[shape] ?? 0));
+    this.chosen.forEach((mesh, shape) => (mesh.count = chosen[shape] ?? 0));
+    for (const mesh of [...this.goods, ...this.moved, ...this.chosen]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.boundingSphere = null;
     }
@@ -198,18 +233,19 @@ export class WarehouseView {
   }
 
   get targets(): THREE.Object3D[] {
-    return this.open ? [this.goods, this.chosen] : [];
+    return this.open ? [...this.goods, ...this.chosen] : [];
   }
 
   /** Lot that was hit by the pointer. */
   lotAt(hit: THREE.Intersection): number | null {
-    if (hit.object === this.goods) return this.owners[hit.instanceId ?? -1] ?? null;
-    return hit.object === this.chosen ? this.selected : null;
+    const shape = this.goods.findIndex((mesh) => mesh === hit.object);
+    const pallet = this.members[shape]?.[hit.instanceId ?? -1];
+    if (pallet !== undefined) return this.owners[pallet] ?? null;
+    return this.chosen.some((mesh) => mesh === hit.object) ? this.selected : null;
   }
 
   dispose(): void {
-    this.forkMaterial.dispose();
     this.cover.dispose();
-    for (const mesh of [this.goods, this.moved, this.chosen]) mesh.material.dispose();
+    for (const mesh of [...this.goods, ...this.moved, ...this.chosen]) mesh.material.dispose();
   }
 }

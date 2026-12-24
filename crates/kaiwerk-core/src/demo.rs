@@ -54,10 +54,7 @@ pub fn demo_layout() -> TerminalLayout {
     TerminalLayout {
         name: "KAIWERK Demo Terminal".into(),
         blocks,
-        quay_cranes: fleet::BERTHS
-            .iter()
-            .map(|b| b.class().crane_bays.len() as u16)
-            .sum(),
+        quay_cranes: fleet::BERTHS.iter().map(|b| b.cranes() as u16).sum(),
     }
 }
 

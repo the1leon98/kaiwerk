@@ -107,7 +107,7 @@ export interface Move {
   keys: Key[];
 }
 
-export type ShipType = 'megamax' | 'panamax' | 'feeder';
+export type ShipType = 'megamax' | 'forward' | 'widebeam' | 'regional' | 'feeder';
 
 export interface ShipClass {
   kind: ShipType;
@@ -115,8 +115,9 @@ export interface ShipClass {
   beam: number;
   deck: number;
   bays: number[];
-  rows: number;
-  tiers: number;
+  /** Rows and layers of every bay. */
+  rows: number[];
+  tiers: number[];
 }
 
 export interface Ship {

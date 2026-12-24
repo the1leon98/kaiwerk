@@ -48,22 +48,44 @@ red is an extra move.*
 
 *Steps of a container – where it is, whether customs is finished with it and what comes next.*
 
-![Racks with goods and forklifts inside the warehouse](docs/screenshots/s02-warehouse.png)
+![Racks with goods, forklifts and an office wing with three floors](docs/screenshots/s02-warehouse.png)
 
-*Inside the warehouse – goods of one receiver glow after a click.*
+*Inside the warehouse – racks with different goods, packing places and an office wing with three floors. Goods
+of one receiver glow after a click.*
 
-![Ships of different sizes at the quay below the cranes](docs/screenshots/s02-quay.png)
+![Open office floors with desks, a meeting room and lockers](docs/screenshots/s02-offices.png)
 
-*Quay – everything at rest is grey, moving containers and their targets glow. The list on the left shows
-every running job, and the camera can follow a container.*
+*Offices in the warehouse – reception, canteen, dispatch and meeting rooms.*
 
-![Articulated truck reversing below a yard crane](docs/screenshots/s02-truck.png)
+![Ships of different types at the quay below the cranes](docs/screenshots/s02-quay.png)
 
-*Trucks – they drive in lanes, swing out, reverse below the crane and wait for each other.*
+*Quay – ships keep muted colors, moving containers and their targets glow. The panel shows every ship with its
+real size.*
+
+![Customs vans and cars in front of the customs house](docs/screenshots/s02-gate.png)
+
+*Gate – the customs house with its vehicles.*
+
+![Articulated truck between terminal, traffic lights and barrier](docs/screenshots/s02-truck.png)
+
+*Trucks – they drive in lanes, check in at the gate, reverse below the crane and wait for each other.*
 
 ![Light appearance](docs/screenshots/s02-light.png)
 
 *Light appearance.*
+
+## Ship models
+
+All models are built in code from the dimensions of real ships. Names and colors are invented, and KAIWERK has
+no connection to the shipping companies. Where the decks and bridges stand is simplified.
+
+| Type | Length × beam | Modelled on |
+|---|---|---|
+| Largest container ship | 400 × 61 m | Hamburg Express class, for example [Manila Express](https://www.hafen-hamburg.de/en/vessels/manila-express/) |
+| Bridge at the bow | 350.6 × 53.5 m | [Ane Maersk](https://www.hafen-hamburg.de/en/all-vessels/ship-specials/ane-maersk/) |
+| Wide container ship | 300 × 48 m | [Maersk San Clemente](https://www.hafen-hamburg.de/en/vessels/san-clemente-47138/) |
+| Medium container ship | 223.5 × 32.3 m | [Maersk Bali](https://www.hafen-hamburg.de/en/vessels/maersk-bali-48642/) |
+| Feeder | 151.7 × 23.4 m | [WES Janine](https://www.hafen-hamburg.de/en/vessels/wes-janine-29964/) |
 
 ## Architecture
 

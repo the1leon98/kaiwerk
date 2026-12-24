@@ -3,25 +3,30 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export type Vec = [number, number, number];
 
-/**
- * Brings every shape into the same form, so that different ones can be merged. The tone is the
- * brightness of this part and is multiplied with the colour of the material.
- */
-export function finish(geometry: THREE.BufferGeometry, tone: number): THREE.BufferGeometry {
+/** Brightness of a part, multiplied with the colour of its material, or an own colour. */
+export type Tone = number | string;
+
+/** Brings every shape into the same form, so that different ones can be merged. */
+export function finish(geometry: THREE.BufferGeometry, tone: Tone): THREE.BufferGeometry {
   const result = geometry.index ? geometry.toNonIndexed() : geometry;
   if (result !== geometry) geometry.dispose();
   result.deleteAttribute('uv');
-  const tones = new Float32Array(result.getAttribute('position').count * 3).fill(tone);
+  const tones = new Float32Array(result.getAttribute('position').count * 3);
+  if (typeof tone === 'number') tones.fill(tone);
+  else {
+    const { r, g, b } = new THREE.Color(tone);
+    for (let i = 0; i < tones.length; i += 3) tones.set([r, g, b], i);
+  }
   return result.setAttribute('color', new THREE.BufferAttribute(tones, 3));
 }
 
 /** A box with its size and centre. */
-export function box(size: Vec, center: Vec, tone = 1): THREE.BufferGeometry {
+export function box(size: Vec, center: Vec, tone: Tone = 1): THREE.BufferGeometry {
   return finish(new THREE.BoxGeometry(...size).translate(...center), tone);
 }
 
 /** A straight bar between two points. */
-export function beam(from: Vec, to: Vec, thickness: number, tone = 1): THREE.BufferGeometry {
+export function beam(from: Vec, to: Vec, thickness: number, tone: Tone = 1): THREE.BufferGeometry {
   const start = new THREE.Vector3(...from);
   const end = new THREE.Vector3(...to);
   const helper = new THREE.Object3D();
@@ -38,7 +43,7 @@ export function cylinder(
   radius: number,
   length: number,
   center: Vec,
-  tone = 1,
+  tone: Tone = 1,
   sides = 14,
 ): THREE.BufferGeometry {
   const geometry = new THREE.CylinderGeometry(radius, radius, length, sides);
@@ -51,7 +56,7 @@ export function cylinder(
 export function profile(
   points: [number, number][],
   width: number,
-  tone = 1,
+  tone: Tone = 1,
   x = 0,
 ): THREE.BufferGeometry {
   const shape = new THREE.Shape(points.map(([z, y]) => new THREE.Vector2(z, y)));
@@ -60,7 +65,7 @@ export function profile(
 }
 
 /** Railing between two points at the same height. */
-export function railing(from: Vec, to: Vec, tone = 1): THREE.BufferGeometry[] {
+export function railing(from: Vec, to: Vec, tone: Tone = 1): THREE.BufferGeometry[] {
   const length = Math.hypot(to[0] - from[0], to[2] - from[2]);
   const posts = Math.max(1, Math.round(length / 3));
   const parts = [0.55, 1.1].map((height) =>
@@ -97,6 +102,13 @@ export function flatRoof(
 }
 
 export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  // Some models have no parts of one kind.
+  if (parts.length === 0) {
+    return new THREE.BufferGeometry().setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([], 3),
+    );
+  }
   const merged = mergeGeometries(parts);
   for (const part of parts) part.dispose();
   return merged;
@@ -104,7 +116,36 @@ export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 /** Painted steel, dark parts such as tyres and glass, and lamps are drawn with own materials. */
 export interface Model {
+  /** Parts with their own colours, the same in both appearances. */
+  color?: THREE.BufferGeometry;
   paint: THREE.BufferGeometry;
   dark: THREE.BufferGeometry;
   lamps: THREE.BufferGeometry;
+}
+
+/** Collects the parts of a model. */
+export class Builder {
+  readonly paint: THREE.BufferGeometry[] = [];
+  readonly dark: THREE.BufferGeometry[] = [];
+  readonly lamps: THREE.BufferGeometry[] = [];
+  readonly color: THREE.BufferGeometry[] = [];
+
+  build(): Model {
+    const { paint, dark, lamps, color } = this;
+    return {
+      paint: merge(paint),
+      dark: merge(dark),
+      lamps: merge(lamps),
+      ...(color.length > 0 && { color: merge(color) }),
+    };
+  }
+}
+
+/** Moves and turns finished parts, for example a whole car. */
+export function place(
+  parts: THREE.BufferGeometry[],
+  [x, y, z]: Vec,
+  heading = 0,
+): THREE.BufferGeometry[] {
+  return parts.map((part) => part.rotateY(heading).translate(x, y, z));
 }

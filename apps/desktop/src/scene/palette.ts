@@ -18,14 +18,10 @@ export interface Palette {
   glass: string;
   cable: string;
   ship: string;
-  hull: string;
   vehicle: string;
   tractor: string;
-  forklift: string;
   label: string;
   containers: string[];
-  /** Goods in the warehouse. */
-  goods: string[];
   /** Refrigerated containers are always white. */
   reefer: string;
   jobs: Record<JobGroup, string>;
@@ -55,13 +51,10 @@ export const PALETTES: Record<Theme, Palette> = {
     glass: '#141b28',
     cable: '#aab4c6',
     ship: '#a4aebd',
-    hull: '#46556f',
     vehicle: '#c3ccd9',
     tractor: '#8d9bb3',
-    forklift: '#dfe6f1',
     label: '#d5deee',
     containers: ['#8f9cb0', '#5f6d83', '#b3bdcc', '#414c5e', '#77859b', '#2b3442', '#9ba7b9'],
-    goods: ['#a9b5c8', '#7d8aa0', '#c6cfdc', '#64718a', '#919eb3'],
     reefer: '#e6ebf2',
     jobs: {
       import: '#3d8bf0',
@@ -93,13 +86,10 @@ export const PALETTES: Record<Theme, Palette> = {
     glass: '#2a2e36',
     cable: '#33363c',
     ship: '#c9ccd2',
-    hull: '#59606c',
     vehicle: '#6b7079',
     tractor: '#82878f',
-    forklift: '#4c5058',
     label: '#17181a',
     containers: ['#ffffff', '#e4e6e9', '#c3c6cb', '#8f939a', '#d3d6db', '#6c7079', '#f0f1f2'],
-    goods: ['#f4f5f6', '#d3d6db', '#b9bdc4', '#e6e8eb', '#c6cad0'],
     reefer: '#ffffff',
     jobs: {
       import: '#1767d8',

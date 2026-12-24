@@ -15,7 +15,7 @@ use std::collections::BinaryHeap;
 use serde::Serialize;
 
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
-use crate::fleet::{self, BERTHS, ShipClass, ShipType};
+use crate::fleet::{self, BERTHS, SHIP_TYPES, ShipClass, ShipType};
 use crate::geometry::{
     Geometry, LOAD_HEIGHT, Point, QUAY_LANE, TIER, TRANSFER_LANES, WAREHOUSE_DOORS,
 };
@@ -479,7 +479,7 @@ impl Simulator {
         let quay_cranes = BERTHS
             .iter()
             .flat_map(|berth| {
-                let class = berth.class();
+                let class = berth.class(0);
                 class
                     .crane_bays
                     .iter()
@@ -589,9 +589,7 @@ impl Simulator {
                 duration,
                 arrivals: Vec::new(),
                 ships: Vec::new(),
-                ship_classes: [ShipType::Megamax, ShipType::Panamax, ShipType::Feeder]
-                    .map(ShipType::class)
-                    .into(),
+                ship_classes: SHIP_TYPES.map(ShipType::class).into(),
                 trains: Vec::new(),
                 cargo: Vec::new(),
                 stages: STAGES,
@@ -708,8 +706,8 @@ impl Simulator {
     fn dock_ship(&mut self, berth: usize, now: f64) {
         let ship = self.day.ships.len();
         let place = BERTHS[berth];
-        let class = place.class();
         let visit = self.berths.iter().filter(|&&b| b == berth).count();
+        let class = place.class(visit);
         let planned = if visit == 0 { place.first } else { now };
         // Ships that are already there have used the channel before the day began.
         let arrives = if planned < 0.0 {
@@ -761,13 +759,13 @@ impl Simulator {
         let mut exports = self.exports.len().min(class.exports as usize);
         for bay in 0..class.bays.len() {
             let side = class.crane_bays.iter().position(|r| r.contains(&bay));
-            let limit = class.tiers as u32;
+            let limit = class.tiers[bay] as u32;
             // The lower layers stay on board for the next port.
-            let fixed = self.rng.range(1, limit - 2) as usize;
+            let fixed = self.rng.range(limit / 2, limit - 2) as usize;
             let mut free = Vec::new();
             let mut unload = Vec::new();
-            for tier in 0..class.tiers.min(fixed + 2) {
-                for row in 0..class.rows {
+            for tier in 0..(fixed + 2) {
+                for row in 0..class.rows[bay] {
                     let cell = class.cell(bay, row, tier);
                     let supported = tier == 0 || !free.contains(&(tier - 1, row));
                     let filled = tier < fixed || (supported && self.rng.percent(48));
@@ -787,6 +785,11 @@ impl Simulator {
                     let days = f64::from(self.rng.range(12, 34));
                     self.records[container].mark(Stage::Announced, arrives - days * 24.0 * HOUR);
                     if stays {
+                        // Goods for other ports travel in long containers, so the bays look full.
+                        self.sizes[container] = ContainerSize::Forty;
+                        if let Some(own) = self.day.arrivals.last_mut() {
+                            own.size = ContainerSize::Forty;
+                        }
                         self.records[container].trade = Trade::Through;
                         self.ship_loads[ship].push(container);
                         self.records[container].mark(Stage::StaysOnBoard, berthed);

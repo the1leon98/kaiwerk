@@ -1,14 +1,14 @@
 import type { Geometry } from '../model';
-import { box, cylinder, flatRoof, merge, railing, type Model } from './shapes';
+import { car, customsCar, customsVan, park } from './cars';
+import { box, Builder, cylinder, flatRoof, merge, railing, type Model } from './shapes';
 
 const SIDES = [-1, 1] as const;
 
 /** Customs area: X-ray tunnel, waiting bays, office and inspection hall. */
 export function customsSite(geometry: Geometry): Model {
   const { scanner, scannerLane, inspectionDoors, inspectionZ, resultBays, resultZ } = geometry;
-  const paint = [];
-  const dark = [];
-  const lamps = [];
+  const site = new Builder();
+  const { paint, dark, lamps } = site;
 
   // X-ray tunnel: thick walls with an opening at both ends, trucks drive through.
   const [from, to] = scanner;
@@ -78,10 +78,13 @@ export function customsSite(geometry: Geometry): Model {
       box([1.9, 1.2, 0.05], [x + 1, 9.2, 212], 1.5),
     );
   }
-  for (let x = office - 22; x <= office + 22; x += 4) {
+  const colors = ['#59626f', '#8d949f', '#4a5a72', '#7a4c49', '#2f343c'];
+  for (let i = 0; i < 12; i += 1) {
+    const x = office - 22 + i * 4;
     if (Math.abs(x - office) < 6) continue;
-    paint.push(box([1.8, 0.8, 4.2], [x, 0.75, 217], 0.6 + ((x * 7) % 5) * 0.16));
-    dark.push(box([1.6, 0.6, 2.2], [x, 1.4, 216.8], 0.9));
+    const own = i < 2 ? customsVan() : i < 4 ? customsCar() : car(colors[i % 5] ?? '#59626f');
+    park(site, own, [x, 0, 217.4], i % 3 === 0 ? 0 : Math.PI);
+    paint.push(box([0.14, 0.03, 5.6], [x + 2, 0.03, 217.4], 1.6));
   }
 
   // Inspection hall: floor, side walls and doors. Its roof is a separate part.
@@ -133,7 +136,7 @@ export function customsSite(geometry: Geometry): Model {
     ...railing([x0, 0, z0], [x1, 0, z0], 0.9),
     ...railing([x0, 0, z0], [x0, 0, scannerLane - 14], 0.9),
   );
-  return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
+  return site.build();
 }
 
 export function inspectionRoof({ inspectionDoors, inspectionZ }: Geometry): Model {

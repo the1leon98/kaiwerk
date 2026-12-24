@@ -41,7 +41,7 @@ export function areaCenter(area: Area, geometry: Geometry): [number, number, num
         geometry.resultZ - 10,
       ];
     case 'warehouse':
-      return [middle(warehouse.slice(0, 2)), 0, middle(warehouse.slice(2))];
+      return [middle(warehouse.slice(0, 2)) - 9, 0, middle(warehouse.slice(2))];
     case 'depot':
       return [Math.min(...blockCenters), 0, yard];
     case 'rail':
@@ -59,7 +59,7 @@ export function areaGround(area: Area, geometry: Geometry): number[] | null {
     case 'customs':
       return [scanner[0] - 24, Math.max(...inspectionDoors) + 13, inspectionZ - 64, road - 24];
     case 'warehouse':
-      return [left - 6, right + 6, front - 20, road - 24];
+      return [left - 22, right + 6, front - 20, road - 24];
     case 'rail':
       return [-190, geometry.quayHalf + 30, road + 19, (tracks.at(-1) ?? road) + 8];
     case 'gate':

@@ -302,7 +302,12 @@ export function nameTexture(name: string): THREE.CanvasTexture {
     context.font = "800 104px 'Segoe UI', system-ui, sans-serif";
     context.textAlign = 'center';
     context.textBaseline = 'middle';
-    context.fillText(name.toUpperCase(), 512, 68);
+    // Long names get a smaller font, so they are never cut off.
+    const width = context.measureText(name.toUpperCase()).width;
+    const scale = Math.min(1, 1000 / width);
+    context.translate(512, 68);
+    context.scale(scale, scale);
+    context.fillText(name.toUpperCase(), 0, 0);
   });
 }
 

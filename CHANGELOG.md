@@ -16,7 +16,7 @@ All notable changes to KAIWERK are listed here.
 - Simulated day with ships, quay cranes, transport vehicles, block cranes, trucks and extra moves.
 - Live view: moving containers and their targets glow and are connected by their route. Pause, speed,
   restart, a list of running jobs and a camera that follows a container.
-- Larger harbor: four berths, three types of ships modelled on real classes, tugs, 17 blocks, an empty depot,
+- Larger harbor: four berths, five types of ships modelled on real ones, tugs, 17 blocks, an empty depot,
   a railway with cranes, a customs station with X-ray tunnel and inspection hall, a warehouse, and a gate
   with cameras, barriers and a guard house.
 - Views for every area with current figures, including the inside of the warehouse with its racks, goods and
@@ -26,8 +26,13 @@ All notable changes to KAIWERK are listed here.
 - Trucks, tractors and transport vehicles drive along real curves, swing out, reverse into their place and park.
   They plan their way around each other and the cranes, and wait until it is free.
 - A click on a building zooms in to it, and its roof opens on the way.
+- Office wing in the warehouse with three floors: reception, canteen, dispatch, control room and meeting rooms.
+- Customs vans and cars, a customs house, lanes with terminals, scales, traffic lights and lane signs at the gate.
 
 ### Changed
+- Every type of ship has its own hull, deckhouse, funnel and color. The bridge stands at the bow, in the middle or
+  at the stern, as on the real ships.
+- Detailed forklifts with a moving mast, six kinds of packed goods, and trucks with grille, mirrors, tanks and rims.
 - The dark appearance is the standard and shows the terminal on black. Color marks moving containers.
 - Detailed models of ships, cranes, trucks, transport vehicles and containers with real shadows. Light and
   dark greys separate them clearly, refrigerated containers are white.

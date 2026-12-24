@@ -42,7 +42,9 @@ import { addMesh, addModel, Cover } from './meshes';
 import { RAIL_CRANE_FRONT, railwaySite, train } from './railway';
 import { RouteLines } from './RouteLines';
 import { box, merge, type Model } from './shapes';
-import { labelPoint, shipHull, shipUpper, tug } from './ship';
+import { sizesOf } from './hull';
+import { hullColor, labelPoint, shipParts, type ShipParts } from './ship';
+import { tug } from './tug';
 import { WarehouseView } from './WarehouseView';
 import * as textures from './textures';
 import { carrier, tractor, trailer } from './vehicles';
@@ -144,15 +146,12 @@ interface Vehicle {
   material: THREE.MeshStandardMaterial;
 }
 
-interface ShipParts {
-  hull: THREE.BufferGeometry;
-  upper: Model;
-}
-
 interface ShipModel {
   shipClass: ShipClass;
   tugs: THREE.Group[];
   group: THREE.Group;
+  hull: THREE.MeshStandardMaterial;
+  ropes: THREE.Mesh;
   name: THREE.MeshBasicMaterial;
   label: HTMLSpanElement;
   status: ShipStatus | null;
@@ -190,7 +189,8 @@ export class TerminalScene {
     /** Tyres, glass and vents. */
     dark: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4 }),
     ship: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
-    hull: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.2 }),
+    /** Parts that bring their own colours. */
+    color: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }),
     rim: new THREE.LineBasicMaterial(),
     lamps: new THREE.MeshBasicMaterial(),
     cable: new THREE.MeshBasicMaterial(),
@@ -379,7 +379,6 @@ export class TerminalScene {
     materials.building.color.set(palette.building);
     materials.dark.color.set(palette.glass);
     materials.ship.color.set(palette.ship);
-    materials.hull.color.set(palette.hull);
     materials.rim.color.set(palette.rim);
     materials.lamps.color.set('#fff0d2');
     materials.cable.color.set(palette.cable);
@@ -545,9 +544,10 @@ export class TerminalScene {
       material.dispose();
     for (const { spreader } of [...this.quayCranes, ...this.blockCranes, ...this.railCranes])
       spreader.material.dispose();
-    for (const { name } of this.ships) {
+    for (const { name, hull } of this.ships) {
       name.map?.dispose();
       name.dispose();
+      hull.dispose();
     }
     for (const { material } of this.edges) material.dispose();
     this.sun.dispose();
@@ -793,15 +793,17 @@ export class TerminalScene {
     const { ships, shipClasses } = this.playback.demo.day;
     const parts = new Map<ShipType, ShipParts>();
     const tugModel = tug();
+    const known: string[] = [];
     return ships.map(({ name, kind }) => {
+      if (!known.includes(name)) known.push(name);
       const shipClass = shipClasses.find((item) => item.kind === kind);
       if (!shipClass) throw new Error(`Unknown type of ship ${kind}`);
-      const shape = parts.get(kind) ?? {
-        hull: shipHull(shipClass),
-        upper: shipUpper(shipClass),
-      };
+      const shape = parts.get(kind) ?? shipParts(shipClass);
       parts.set(kind, shape);
-      return this.createShip(name, shipClass, shape, tugModel);
+      // The same ship keeps its colour on every visit.
+      const sisters = known.filter((other) => ships.find((s) => s.name === other)?.kind === kind);
+      const color = hullColor(kind, sisters.indexOf(name));
+      return this.createShip(name, shipClass, shape, color, tugModel);
     });
   }
 
@@ -823,12 +825,20 @@ export class TerminalScene {
     name: string,
     shipClass: ShipClass,
     shape: ShipParts,
+    color: string,
     tugModel: Model,
   ): ShipModel {
     const group = new THREE.Group();
     const body = new THREE.Group();
     body.position.y = shipClass.deck;
-    addMesh(body, shape.hull, this.materials.hull);
+    const hull = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      color,
+      roughness: 0.55,
+      metalness: 0.1,
+    });
+    addMesh(body, shape.hull, hull);
+    const ropes = addMesh(body, shape.ropes, this.materials.steel, false);
     addModel(body, shape.upper, this.materials, this.materials.ship);
     const lettering = new THREE.MeshBasicMaterial({
       map: textures.nameTexture(name),
@@ -836,17 +846,25 @@ export class TerminalScene {
       transparent: true,
       depthWrite: false,
     });
-    const length = shipClass.length * 0.17;
-    for (const side of [-1, 1]) {
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(length, length / 8), lettering);
-      plane.position.set(
-        side * (shipClass.beam / 2 + 0.12),
-        -length * 0.09,
-        shipClass.length * 0.2,
-      );
-      plane.rotation.y = (side * Math.PI) / 2;
+    // The name stands on both sides of the bow and at the stern, as on real ships.
+    const { half, beam } = sizesOf(shipClass);
+    const height = Math.max(1.7, shipClass.deck * 0.42);
+    const write = (size: number, x: number, y: number, z: number, turn: number) => {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(size * 8, size), lettering);
+      plane.position.set(x, y, z);
+      plane.rotation.y = turn;
       body.add(plane);
+    };
+    for (const side of [-1, 1]) {
+      write(
+        height * 1.9,
+        side * (beam + 0.12),
+        -shipClass.deck * 0.5,
+        half * 0.33,
+        (side * Math.PI) / 2,
+      );
     }
+    write(height * 0.9, 0, -shipClass.deck * 0.32, -half - 0.08, Math.PI);
     group.add(body);
     group.visible = false;
     this.scene.add(group);
@@ -867,6 +885,8 @@ export class TerminalScene {
       shipClass,
       tugs,
       group,
+      hull,
+      ropes,
       name: lettering,
       label,
       status: null,
@@ -956,6 +976,7 @@ export class TerminalScene {
       const pose = this.playback.shipPose(index);
       const status = this.playback.shipStatus(index);
       ship.group.visible = pose !== null;
+      ship.ropes.visible = status === 'working';
       ship.status = status;
       if (pose) this.applyPose(ship.group, pose);
       this.updateTugs(ship, index, pose);
