@@ -33,24 +33,25 @@ pub fn demo_day(seed: u64, hours: u16) -> Result<DemoDay, YardError> {
 const PREFIXES: [&str; 4] = ["KWDU", "KWEU", "KWFU", "KWGU"];
 
 pub fn demo_layout() -> TerminalLayout {
-    let mut blocks: Vec<Block> = ('A'..='P')
-        .map(|name| Block {
-            name: name.to_string(),
-            kind: BlockKind::Storage,
-            bays: 32,
-            rows: 8,
-            tiers: 4,
-            reefer_bays: 4,
+    // One block for empty containers near the gate. They may be stacked higher.
+    let blocks = ('A'..='Z')
+        .map(|name| {
+            let depot = name == 'Z';
+            Block {
+                name: name.to_string(),
+                kind: if depot {
+                    BlockKind::Depot
+                } else {
+                    BlockKind::Storage
+                },
+                bays: 37,
+                rows: 10,
+                tiers: if depot { 5 } else { 4 },
+                // The last bay is single, so two pairs for 40-foot containers remain.
+                reefer_bays: if depot { 0 } else { 5 },
+            }
         })
         .collect();
-    blocks.push(Block {
-        name: "Q".into(),
-        kind: BlockKind::Depot,
-        bays: 32,
-        rows: 8,
-        tiers: 5,
-        reefer_bays: 0,
-    });
     TerminalLayout {
         name: "KAIWERK Demo Terminal".into(),
         blocks,

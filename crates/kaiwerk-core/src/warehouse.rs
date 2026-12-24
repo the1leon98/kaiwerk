@@ -13,8 +13,8 @@ use crate::simulation::traffic::{Build, Route, Traffic, follow};
 /// Racks stand along `z`. Both sides of a rack can be reached from their own aisle.
 const RACKS: usize = 13;
 const RACK_PITCH: f64 = 8.1;
-const FIRST_RACK: f64 = 496.5;
-const FIRST_COLUMN: f64 = 184.0;
+const FIRST_RACK: f64 = WAREHOUSE[0] + 8.5;
+const FIRST_COLUMN: f64 = WAREHOUSE[2] + 12.0;
 const COLUMN: f64 = 1.5;
 pub const LEVELS: usize = 4;
 const LEVEL: f64 = 2.1;
@@ -50,15 +50,15 @@ const ARRIVALS: Side = Side {
     ahead: -1.0,
     rest: WAREHOUSE[3] - 8.5,
     door: WAREHOUSE[3] + 1.5,
-    lane_in: 249.5,
-    lane_out: 255.5,
+    lane_in: WAREHOUSE[3] - 25.0,
+    lane_out: WAREHOUSE[3] - 19.0,
 };
 const EXITS: Side = Side {
     ahead: 1.0,
     rest: WAREHOUSE[2] - 1.4,
     door: WAREHOUSE[2] - 1.4,
-    lane_in: 175.5,
-    lane_out: 178.5,
+    lane_in: WAREHOUSE[2] + 3.5,
+    lane_out: WAREHOUSE[2] + 6.5,
 };
 
 /// Sizes the user interface needs to draw the racks.

@@ -11,8 +11,6 @@ const ROW: f64 = 2.52;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShipType {
-    /// 400 m, 23,660 TEU, bridge and funnel on two separate islands. Like "Manila Express".
-    Megamax,
     /// 350 m, 16,000 TEU, bridge at the bow and funnel at the stern. Like "Ane Maersk".
     Forward,
     /// 300 m but 48 m wide, 9,000 TEU, one deckhouse behind the middle. Like "San Clemente".
@@ -23,8 +21,7 @@ pub enum ShipType {
     Feeder,
 }
 
-pub const SHIP_TYPES: [ShipType; 5] = [
-    ShipType::Megamax,
+pub const SHIP_TYPES: [ShipType; 4] = [
     ShipType::Forward,
     ShipType::Widebeam,
     ShipType::Regional,
@@ -70,20 +67,6 @@ fn taper(count: usize, front: &[usize], full: usize, back: &[usize]) -> Vec<usiz
 impl ShipType {
     pub fn class(self) -> ShipClass {
         match self {
-            Self::Megamax => ShipClass {
-                kind: self,
-                length: 400.0,
-                beam: 61.0,
-                deck: 8.0,
-                bays: bays(163.0, 5, 14.5)
-                    .chain(bays(66.5, 11, 14.5))
-                    .chain(bays(-120.0, 5, 14.5))
-                    .collect(),
-                rows: taper(21, &[17, 21], 23, &[]),
-                tiers: taper(21, &[4, 5, 6, 6], 7, &[6]),
-                crane_bays: vec![0..4, 6..10, 12..15, 17..21],
-                exports: 130,
-            },
             Self::Forward => ShipClass {
                 kind: self,
                 length: 350.6,
@@ -92,7 +75,7 @@ impl ShipType {
                 bays: bays(121.0, 18, 14.5).collect(),
                 rows: vec![20; 18],
                 tiers: taper(18, &[], 7, &[6, 5]),
-                crane_bays: vec![0..5, 7..11, 13..18],
+                crane_bays: vec![0..3, 5..8, 10..13, 15..18],
                 exports: 110,
             },
             Self::Widebeam => ShipClass {
@@ -125,7 +108,7 @@ impl ShipType {
                 bays: bays(49.0, 7, 13.8).collect(),
                 rows: taper(7, &[7], 9, &[]),
                 tiers: taper(7, &[3], 4, &[]),
-                crane_bays: vec![0..3, 5..7],
+                crane_bays: std::iter::once(0..7).collect(),
                 exports: 24,
             },
         }
@@ -133,8 +116,12 @@ impl ShipType {
 
     pub const fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Megamax => &["KW Hansestadt", "KW Elbe"],
-            Self::Forward => &["KW Speicherstadt", "KW Landungsbrücken"],
+            Self::Forward => &[
+                "KW Speicherstadt",
+                "KW Elbe",
+                "KW Hansestadt",
+                "KW Landungsbrücken",
+            ],
             Self::Widebeam => &["KW Alster", "KW Michel"],
             Self::Regional => &["KW Finkenwerder", "KW Övelgönne", "KW Blankenese"],
             Self::Feeder => &["KW Bille", "KW Este", "KW Oste", "KW Stör", "KW Wümme"],
@@ -178,27 +165,33 @@ impl Berth {
     }
 }
 
-/// From left to right, seen from the water. There are at least 30 m between two ships.
-pub const BERTHS: [Berth; 4] = [
+/// From south to north. There are at least 30 m between two ships. Ships of more than about
+/// 18,000 TEU do not reach Altenwerder, because they do not fit below the Köhlbrand bridge.
+pub const BERTHS: [Berth; 5] = [
     Berth {
-        x: 402.0,
-        ships: &[ShipType::Megamax],
+        x: 572.0,
+        ships: &[ShipType::Forward],
         first: -7200.0,
     },
     Berth {
-        x: -5.0,
-        ships: &[ShipType::Forward, ShipType::Widebeam],
+        x: 191.0,
+        ships: &[ShipType::Forward],
         first: 20.0,
     },
     Berth {
-        x: -324.0,
+        x: -164.5,
+        ships: &[ShipType::Widebeam],
+        first: 5400.0,
+    },
+    Berth {
+        x: -456.5,
         ships: &[ShipType::Regional],
         first: -4800.0,
     },
     Berth {
-        x: -543.0,
+        x: -674.5,
         ships: &[ShipType::Feeder],
-        first: 4500.0,
+        first: -3000.0,
     },
 ];
 

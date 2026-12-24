@@ -1,58 +1,97 @@
 //! Where things are in the terminal, in metres.
 //!
-//! `x` runs along the quay, `y` up and `z` from the quay to the gate. Looking from the water
-//! to the yard, positive `x` is on the left, so block A and row 1 are on the left.
+//! The arrangement follows the Container Terminal Altenwerder in Hamburg, see the sources in the
+//! README. `x` runs along the quay to the south, `y` up and `z` from the quay to the land, which
+//! is the west. Looking from the water to the yard, positive `x` is on the left, so block A and
+//! row 1 are on the left.
 
 use serde::Serialize;
 
 use crate::container::ContainerSize;
-use crate::layout::{BlockKind, Slot, TerminalLayout};
+use crate::layout::{Slot, TerminalLayout};
 
 pub const BAY: f64 = 6.5;
 pub const ROW: f64 = 2.8;
 pub const TIER: f64 = 2.64;
-/// Space between two blocks for crane rails.
-const BLOCK_GAP: f64 = 13.0;
 /// First bay of every block.
-pub const YARD_START: f64 = 85.0;
+pub const YARD_START: f64 = 144.5;
+/// Rails of the quay cranes.
+pub const QUAY_RAILS: [f64; 2] = [5.0, 40.0];
 /// Transport vehicles stop here, behind the legs of the quay cranes.
-pub const QUAY_LANE: f64 = 34.0;
+pub const QUAY_LANE: f64 = 46.0;
 /// Two lanes along the quay, one for each direction.
-pub const DRIVE_LANES: [f64; 2] = [41.5, 46.5];
+pub const DRIVE_LANES: [f64; 2] = [60.0, 65.0];
+/// Transport vehicles wait here, side by side.
+pub const PARKING: f64 = 92.0;
 /// Transport vehicles hand over to the block crane here.
-pub const WATERSIDE: f64 = 73.0;
+pub const WATERSIDE: f64 = 132.5;
 /// Vehicles stand side by side in these lanes at both ends of a block.
-pub const TRANSFER_LANES: [f64; 3] = [0.0, -7.0, 7.0];
+pub const TRANSFER_LANES: [f64; 7] = [0.0, -8.0, 8.0, -4.0, 4.0, -12.0, 12.0];
+/// Distance between the rails of a block crane, and where they start and end along `z`.
+pub const CRANE_GAUGE: f64 = 40.1;
+pub const CRANE_TRACK: [f64; 2] = [120.0, 425.0];
 /// Height of a container on a vehicle.
 pub const LOAD_HEIGHT: f64 = 1.4;
 /// The quay reaches from `-QUAY_HALF` to `QUAY_HALF`.
-pub const QUAY_HALF: f64 = 620.0;
+pub const QUAY_HALF: f64 = 760.0;
 /// Trucks and trains leave the picture at this distance.
 pub const FAR: f64 = 1100.0;
-/// Trucks stop here at the gate.
-pub const GATE: f64 = -560.0;
-/// Distance of the gate lanes from the centre of the road.
-pub const LANES_IN: [f64; 3] = [3.5, 9.5, 15.5];
-pub const LANES_OUT: [f64; 2] = [-3.5, -9.5];
+/// Middle of the blocks from south to north, taken from the map of Altenwerder.
+///
+/// Contains information from OpenStreetMap, available under the Open Database License, see
+/// `data/README.md`.
+pub const BLOCK_CENTERS: [f64; 26] = [
+    696.1, 654.0, 611.9, 570.2, 528.3, 486.2, 444.4, 402.4, 360.4, 318.4, 276.6, 234.2, 192.4,
+    149.9, 108.5, 66.3, 2.1, -39.8, -81.9, -123.9, -166.1, -207.6, -249.6, -292.3, -335.1, -375.8,
+];
+/// The only gap between two blocks that is wide enough for a truck to turn around.
+pub const TURNING_BAY: f64 = 34.2;
+/// Middle of the road behind the blocks.
+pub const ROAD: f64 = 446.5;
+/// Distance of the two lanes from the middle of a road. Everybody keeps right.
+pub const LANE: f64 = 3.5;
+/// Trucks stop here at the gates, which are roofs across the lanes. Entrance, then exit.
+pub const GATES: [f64; 2] = [383.0, 342.0];
+/// Lanes below the two roofs along `x`.
+pub const LANES_IN: [f64; 3] = [-459.0, -469.0, -479.0];
+pub const LANES_OUT: [f64; 2] = [-417.0, -427.0];
+/// Public road to the terminal, inbound and outbound.
+pub const PUBLIC_ROAD: [f64; 2] = [245.0, 238.0];
+/// Trucks pass the pre-gate on this loop: down, around and up again.
+pub const PREGATE_LOOP: [f64; 2] = [-560.0, -536.0];
+pub const PREGATE: f64 = 655.0;
+/// Way from the loop to the lanes of the entrance.
+pub const FORECOURT: f64 = 285.0;
 /// Entrance and exit of the X-ray tunnel. Trucks drive through it slowly.
-pub const SCANNER: [f64; 2] = [330.0, 376.0];
-pub const SCANNER_LANE: f64 = 262.0;
+pub const SCANNER: [f64; 2] = [-190.0, -236.0];
+pub const SCANNER_LANE: f64 = 464.0;
 /// Containers wait here for the result of the X-ray picture.
-pub const RESULT_BAYS: [f64; 4] = [384.0, 392.0, 400.0, 408.0];
-pub const RESULT_Z: f64 = 238.0;
+pub const RESULT_BAYS: [f64; 4] = [-250.0, -258.0, -266.0, -274.0];
+pub const RESULT_Z: f64 = 486.0;
 /// Doors of the hall in which customs opens containers.
-pub const INSPECTION_DOORS: [f64; 4] = [424.0, 433.0, 442.0, 451.0];
-pub const INSPECTION_Z: f64 = 222.0;
+pub const INSPECTION_DOORS: [f64; 4] = [-288.0, -297.0, -306.0, -315.0];
+pub const INSPECTION_Z: f64 = 486.0;
+/// Tractors wait here, facing the road.
+const DEPOT: f64 = 483.0;
+const DEPOT_PLACES: usize = 20;
 /// Doors of the warehouse.
-pub const WAREHOUSE_DOORS: [f64; 8] = [500.0, 512.0, 524.0, 536.0, 548.0, 560.0, 572.0, 584.0];
-pub const WAREHOUSE_DOCK: f64 = 282.0;
-/// Walls of the warehouse along `x` and `z`.
-pub const WAREHOUSE: [f64; 4] = [488.0, 602.0, 172.0, 274.5];
-/// Railway behind the road, counted from the road.
-pub const RAIL_LANE: f64 = 24.0;
-pub const TRACKS: [f64; 3] = [33.0, 38.5, 44.0];
+pub const WAREHOUSE_DOORS: [f64; 8] = [-96.0, -84.0, -72.0, -60.0, -48.0, -36.0, -24.0, -12.0];
+pub const WAREHOUSE_DOCK: f64 = 730.0;
+/// Walls of the warehouse along `x` and `z`. It is a part of the northern logistics hall.
+pub const WAREHOUSE: [f64; 4] = [-108.0, 6.0, 620.0, 722.5];
+/// Way to the warehouse around the closed end of the railway: along `x` at the end of the
+/// tracks, along `z` behind them, between the two halls and behind the hall.
+pub const AROUND_RAIL: f64 = 607.5;
+pub const BEHIND_RAIL: f64 = 591.0;
+pub const BETWEEN_HALLS: f64 = 27.0;
+pub const BEHIND_HALL: f64 = 757.0;
+/// Tractors stop here below the railway cranes, beside the tracks.
+pub const RAIL_LANE: f64 = 502.0;
+pub const TRACKS: [f64; 9] = [
+    511.5, 515.8, 520.8, 525.5, 530.2, 535.0, 539.7, 544.0, 553.3,
+];
 /// Middle of a train at the platform, distance of its wagons and height of a wagon.
-pub const TRAIN: f64 = 60.0;
+pub const TRAIN: f64 = 190.0;
 pub const WAGON: f64 = 14.4;
 pub const WAGON_HEIGHT: f64 = 1.2;
 
@@ -72,21 +111,31 @@ pub struct Geometry {
     pub tier: f64,
     pub yard_start: f64,
     pub yard_end: f64,
-    pub width: f64,
     pub block_centers: Vec<f64>,
     pub waterside: f64,
     pub landside: f64,
+    pub transfer_lanes: [f64; 7],
+    pub crane_gauge: f64,
+    pub crane_track: [f64; 2],
     pub road: f64,
+    pub lane: f64,
     pub quay_half: f64,
-    /// Places in front of the yard where transport vehicles wait for work.
+    pub quay_rails: [f64; 2],
+    pub quay_lane: f64,
+    pub drive_lanes: [f64; 2],
+    /// Places where transport vehicles wait for work.
     pub parking: Vec<f64>,
-    /// Trucks turn around between two blocks, next to the road.
-    pub turning_bays: Vec<f64>,
+    pub parking_z: f64,
+    pub turning_bay: f64,
     /// Parking places of the tractors, as x and z.
     pub depot: Vec<[f64; 2]>,
-    pub gate: f64,
+    pub gates: [f64; 2],
     pub lanes_in: [f64; 3],
     pub lanes_out: [f64; 2],
+    pub public_road: [f64; 2],
+    pub pregate_loop: [f64; 2],
+    pub pregate: f64,
+    pub forecourt: f64,
     pub scanner: [f64; 2],
     pub scanner_lane: f64,
     pub result_bays: [f64; 4],
@@ -96,54 +145,31 @@ pub struct Geometry {
     pub warehouse: [f64; 4],
     pub warehouse_doors: [f64; 8],
     pub warehouse_dock: f64,
+    pub around_rail: f64,
+    pub behind_rail: f64,
+    pub between_halls: f64,
+    pub behind_hall: f64,
     pub rail_lane: f64,
-    pub tracks: [f64; 3],
+    pub tracks: [f64; 9],
     pub train: f64,
     pub wagon: f64,
 }
 
 impl Geometry {
+    /// Smaller layouts, as in the tests, use the first blocks of the terminal.
     pub fn new(layout: &TerminalLayout) -> Self {
-        let widths: Vec<f64> = layout
-            .blocks
-            .iter()
-            .map(|block| f64::from(block.rows) * ROW + BLOCK_GAP)
-            .collect();
-        // The yard is in the middle, the depot follows on its right side.
-        let is_storage = |index: usize| layout.blocks[index].kind == BlockKind::Storage;
-        let width: f64 = (0..widths.len())
-            .filter(|&i| is_storage(i))
-            .map(|i| widths[i])
-            .sum();
-        let mut before = 0.0;
-        let block_centers: Vec<f64> = widths
-            .iter()
-            .enumerate()
-            .map(|(index, own)| {
-                let gap = if is_storage(index) { 0.0 } else { BLOCK_GAP };
-                let center = width / 2.0 - before - gap - own / 2.0;
-                before += own + gap;
-                center
-            })
-            .collect();
+        let block_centers = BLOCK_CENTERS[..layout.blocks.len()].to_vec();
         let bays = layout.blocks.iter().map(|b| b.bays).max().unwrap_or(0);
         let yard_end = YARD_START + f64::from(bays) * BAY;
-        let road = yard_end + 44.0;
-        let landside = yard_end + 12.0;
-        let mut turning_bays: Vec<f64> = block_centers
+        let row = |from: f64, count: u32| (0..count).map(move |i| from + f64::from(i) * 6.0);
+        // Two between every pair of blocks, more in the wide gap and at both ends.
+        let parking = BLOCK_CENTERS
             .windows(2)
             .map(|pair| f64::midpoint(pair[0], pair[1]))
-            .collect();
-        turning_bays.sort_by(f64::total_cmp);
-        let edge = width / 2.0 + 22.0;
-        let row = |from: f64, count: u32| (0..count).map(move |i| from + f64::from(i) * 6.0);
-        // Between the blocks and on both sides of the yard, with space for the workshop.
-        let parking = turning_bays
-            .iter()
-            .copied()
-            .chain(row(edge, 14))
-            .chain(row(-edge - 72.0, 4))
-            .chain(row(-edge - 210.0, 12))
+            .flat_map(|x| [x + 3.0, x - 3.0])
+            .chain([-15.0, -9.0, 9.0, 15.0].map(|x| TURNING_BAY + x))
+            .chain(row(718.0, 4))
+            .chain(row(-560.0, 25))
             .collect();
         Self {
             bay: BAY,
@@ -151,20 +177,31 @@ impl Geometry {
             tier: TIER,
             yard_start: YARD_START,
             yard_end,
-            width,
             block_centers,
             waterside: WATERSIDE,
-            landside,
-            road,
+            landside: yard_end + 12.0,
+            transfer_lanes: TRANSFER_LANES,
+            crane_gauge: CRANE_GAUGE,
+            crane_track: CRANE_TRACK,
+            road: ROAD,
+            lane: LANE,
             quay_half: QUAY_HALF,
+            quay_rails: QUAY_RAILS,
+            quay_lane: QUAY_LANE,
+            drive_lanes: DRIVE_LANES,
             parking,
-            turning_bays,
-            depot: (0..26)
-                .map(|i| [GATE + 60.0 + f64::from(i) * 5.0, landside - 20.0])
+            parking_z: PARKING,
+            turning_bay: TURNING_BAY,
+            depot: (0..DEPOT_PLACES)
+                .map(|i| [-345.0 - i as f64 * 5.0, DEPOT])
                 .collect(),
-            gate: GATE,
+            gates: GATES,
             lanes_in: LANES_IN,
             lanes_out: LANES_OUT,
+            public_road: PUBLIC_ROAD,
+            pregate_loop: PREGATE_LOOP,
+            pregate: PREGATE,
+            forecourt: FORECOURT,
             scanner: SCANNER,
             scanner_lane: SCANNER_LANE,
             result_bays: RESULT_BAYS,
@@ -174,8 +211,12 @@ impl Geometry {
             warehouse: WAREHOUSE,
             warehouse_doors: WAREHOUSE_DOORS,
             warehouse_dock: WAREHOUSE_DOCK,
-            rail_lane: road + RAIL_LANE,
-            tracks: TRACKS.map(|z| road + z),
+            around_rail: AROUND_RAIL,
+            behind_rail: BEHIND_RAIL,
+            between_halls: BETWEEN_HALLS,
+            behind_hall: BEHIND_HALL,
+            rail_lane: RAIL_LANE,
+            tracks: TRACKS,
             train: TRAIN,
             wagon: WAGON,
         }

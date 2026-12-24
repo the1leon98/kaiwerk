@@ -76,7 +76,7 @@ impl Stacks {
         let info = &self.layout.blocks[usize::from(block)];
         let step = size.bays();
         let mut best: Option<((bool, u16, u16), Slot)> = None;
-        for bay in (0..info.bays).step_by(usize::from(step)) {
+        for bay in (0..=info.bays - step).step_by(usize::from(step)) {
             if kind == ContainerKind::Reefer && !info.has_power(bay) {
                 continue;
             }
@@ -117,7 +117,7 @@ impl Stacks {
     pub fn space(&self, block: u16, size: ContainerSize, sizes: &[ContainerSize]) -> u32 {
         let info = &self.layout.blocks[usize::from(block)];
         let mut space = 0;
-        for bay in (0..info.bays).step_by(usize::from(size.bays())) {
+        for bay in (0..=info.bays - size.bays()).step_by(usize::from(size.bays())) {
             for row in 0..info.rows {
                 let own = &self.stacks[self.index(block, bay, row)];
                 let fits = match own.last() {

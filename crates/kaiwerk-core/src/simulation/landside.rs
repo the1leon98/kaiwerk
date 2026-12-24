@@ -2,12 +2,13 @@
 
 use super::{
     ALONG, Crane, HOUR, Key, LAND_END, LOCK, MoveKind, Place, Route, Simulator, Source,
-    VEHICLE_SPEED, Vehicle, as_load, half_turns, roads::Roads, traffic::AXLES,
+    VEHICLE_SPEED, Vehicle, as_load, half_turns, roads, traffic::AXLES,
 };
 use crate::container::{Container, ContainerSize, Departure};
 use crate::geometry::{
-    FAR, GATE, INSPECTION_DOORS, INSPECTION_Z, LANES_IN, LANES_OUT, LOAD_HEIGHT, Point, RAIL_LANE,
-    RESULT_BAYS, RESULT_Z, TRACKS, TRAIN, WAGON, WAGON_HEIGHT, WAREHOUSE_DOCK, WAREHOUSE_DOORS,
+    FAR, INSPECTION_DOORS, INSPECTION_Z, LANES_IN, LANES_OUT, LOAD_HEIGHT, PUBLIC_ROAD, Point,
+    RAIL_LANE, RESULT_BAYS, RESULT_Z, TRACKS, TRAIN, WAGON, WAGON_HEIGHT, WAREHOUSE_DOCK,
+    WAREHOUSE_DOORS,
 };
 use crate::journey::{Check, Origin, Stage, Trade};
 use crate::layout::Slot;
@@ -19,8 +20,17 @@ const GATE_OUT: f64 = 20.0;
 const SCAN: f64 = 100.0;
 const RESULT: (u32, u32) = (300, 720);
 const INSPECTION: (u32, u32) = (1500, 3000);
-pub const WAGONS: usize = 22;
+pub const WAGONS: usize = 40;
+pub const RAIL_CRANES: usize = 4;
+/// Order in which the tracks are used, with some free tracks between the trains.
+pub const TRACK_ORDER: [usize; 6] = [1, 5, 7, 3, 0, 6];
+/// Trains that arrive just before the day starts.
+pub const EARLY_TRAINS: usize = 3;
+/// Trains start and end so far away that the last wagon is out of sight.
+const TRAIN_WAY: f64 = -FAR - 500.0;
 const TRAIN_SPEED: f64 = 5.0;
+/// Metres that trucks drive around the pre-gate and through the entrance.
+const PREGATE_WAY: f64 = 1000.0;
 const RAIL_CRANE_HEIGHT: f64 = 11.0;
 /// Trucks per hour that bring a container.
 const DELIVERIES: f64 = 20.0;
@@ -72,21 +82,14 @@ impl Simulator {
         self.travel(Vehicle::Tractor(tractor), route, earliest)
     }
 
-    /// From one place beside the road to another one.
+    /// From one place to another one.
     fn tractor_to(&mut self, tractor: usize, x: f64, z: f64, earliest: f64) -> Vec<Key> {
         let from = self.tractor_last(tractor).at;
-        let route = if (from.z - self.rail_lane(x).z).abs() < 0.1 {
-            self.roads.rail_to_place(from.x, (x, z))
-        } else {
-            self.roads.place_to_place((from.x, from.z), (x, z))
-        };
-        self.drive_tractor(tractor, &route, earliest)
+        self.drive_tractor(tractor, &roads::drive((from.x, from.z), (x, z)), earliest)
     }
 
     fn tractor_to_rail(&mut self, tractor: usize, x: f64, earliest: f64) -> Vec<Key> {
-        let from = self.tractor_last(tractor).at;
-        let route = self.roads.place_to_rail((from.x, from.z), x);
-        self.drive_tractor(tractor, &route, earliest)
+        self.tractor_to(tractor, x, RAIL_LANE, earliest)
     }
 
     /// Back to its own parking place. Returns the time of the departure.
@@ -173,15 +176,15 @@ impl Simulator {
             at: Point {
                 x: AXLES - FAR,
                 y: 0.0,
-                z: self.geometry.road + LANES_IN[0],
+                z: PUBLIC_ROAD[0],
             },
             heading: ALONG,
         }];
-        let way = self.travel(truck, &self.roads.arrive(gate), enter);
+        let way = self.travel(truck, &roads::arrive(gate), enter);
         // The truck only appears when it starts to drive.
         self.day.trucks[index].retain(|key| key.t >= way[0].t);
         let checked = way[way.len() - 1].t + GATE_IN;
-        let route = self.roads.gate_to_place(gate, (to.x, to.z));
+        let route = roads::gate_to_place(gate, (to.x, to.z));
         self.travel(truck, &route, checked)[0].t
     }
 
@@ -189,10 +192,10 @@ impl Simulator {
     fn truck_out(&mut self, index: usize, gate: usize, earliest: f64) -> (f64, f64) {
         let truck = Vehicle::Truck(index);
         let from = self.day.trucks[index][self.day.trucks[index].len() - 1].at;
-        let route = self.roads.place_to_gate((from.x, from.z), gate);
+        let route = roads::place_to_gate((from.x, from.z), gate);
         let way = self.travel(truck, &route, earliest);
         let checked = way[way.len() - 1].t + GATE_OUT;
-        let out = self.travel(truck, &self.roads.leave(gate), checked);
+        let out = self.travel(truck, &roads::leave(gate), checked);
         self.traffic.leave(truck.number(), out[out.len() - 1].t);
         (way[0].t, out[0].t)
     }
@@ -200,7 +203,7 @@ impl Simulator {
     pub(super) fn truck_job(&mut self, index: usize, now: f64) {
         let job = self.truck_jobs[index];
         let (block, lane) = match job {
-            TruckJob::Bring(container) => self.choose_block(LAND_END, container, GATE),
+            TruckJob::Bring(container) => self.choose_block(LAND_END, container, LANES_IN[0]),
             TruckJob::Fetch(container) => {
                 let released = self.records[container].time(Stage::Released);
                 let Some(slot) = self.slots[container] else {
@@ -222,7 +225,7 @@ impl Simulator {
             .min_by(|&a, &b| self.gate_in[a].total_cmp(&self.gate_in[b]))
             .unwrap_or(0);
         // A truck comes when the lane at the block will be free on arrival.
-        let trip = (to.x + FAR) / VEHICLE_SPEED + GATE_IN + 60.0;
+        let trip = (to.x + FAR + PREGATE_WAY) / VEHICLE_SPEED + GATE_IN + 60.0;
         let enter = now.max(self.lanes[block][LAND_END][lane] - trip);
         let entered = self.truck_in(index, to, gate, enter);
         self.gate_in[gate] = entered + 8.0;
@@ -294,9 +297,9 @@ impl Simulator {
         let loaded = keys[keys.len() - 1].t + LOCK;
         let turn = half_turns(&[self.tractor_last(tractor)]);
         for route in [
-            self.roads.place_to_scanner((from.x, from.z)),
-            Roads::scan(SCAN),
-            Roads::scanner_to_bay(bays[bay], z),
+            roads::to_scanner((from.x, from.z), self.geometry.landside),
+            roads::scan(SCAN),
+            roads::from_scanner((bays[bay], z)),
         ] {
             let ride = self.drive_tractor(tractor, &route, loaded);
             keys.extend(as_load(&ride, turn));
@@ -425,24 +428,28 @@ impl Simulator {
 
     pub(super) fn train(&mut self, track: usize, now: f64) {
         let index = self.day.trains.len();
-        let first = index < 2;
+        let first = index < EARLY_TRAINS;
         let arrives = if first { -600.0 } else { now };
-        let z = self.geometry.road + TRACKS[track];
+        let z = TRACKS[track];
         let key = |t, x| Key {
             t,
             at: Point { x, y: 0.0, z },
             heading: ALONG,
         };
-        let halt = arrives + (FAR + 200.0 - TRAIN) / TRAIN_SPEED;
+        let halt = arrives + (TRAIN - TRAIN_WAY) / TRAIN_SPEED;
         self.day.trains.push(super::Train {
             number: format!("KW {}", 4101 + index * 2),
             arrives,
             halts: halt,
             departs: None,
-            keys: vec![key(arrives, FAR + 200.0), key(halt, TRAIN)],
+            keys: vec![key(arrives, TRAIN_WAY), key(halt, TRAIN)],
         });
-        let mut jobs = [Vec::new(), Vec::new()];
+        let mut jobs = [const { Vec::new() }; RAIL_CRANES];
         for wagon in 0..WAGONS {
+            // The wagons between two cranes stay as they are, so the cranes keep their distance.
+            if wagon.is_multiple_of(WAGONS / RAIL_CRANES) {
+                continue;
+            }
             if self.rng.percent(38) {
                 let at = wagon_cell(wagon);
                 let from = Place::Train { train: index, at };
@@ -450,27 +457,19 @@ impl Simulator {
                 self.records[container].mark(Stage::RailIn, halt);
                 self.records[container].mark(Stage::Weighed, halt + 120.0);
                 self.records[container].mark(Stage::Checked, halt + 120.0);
-                jobs[wagon * 2 / WAGONS].push(RailJob::Unload(container, wagon));
+                jobs[wagon * RAIL_CRANES / WAGONS].push(RailJob::Unload(container, wagon));
             }
             // The same wagon can take another container afterwards.
             if self.rng.percent(55) {
-                jobs[wagon * 2 / WAGONS].push(RailJob::Load(wagon));
+                jobs[wagon * RAIL_CRANES / WAGONS].push(RailJob::Load(wagon));
             }
         }
         for list in &mut jobs {
             list.sort_by_key(|job| matches!(job, RailJob::Unload(..)));
         }
         self.rail_jobs.push(jobs);
-        for side in 0..2 {
+        for side in 0..RAIL_CRANES {
             self.schedule(halt + 90.0, Source::Rail { train: index, side });
-        }
-    }
-
-    fn rail_lane(&self, x: f64) -> Point {
-        Point {
-            x,
-            y: LOAD_HEIGHT,
-            z: self.geometry.road + RAIL_LANE,
         }
     }
 
@@ -491,7 +490,7 @@ impl Simulator {
         match job {
             RailJob::Unload(container, wagon) => {
                 let from = at_wagon(wagon);
-                let lane = self.rail_lane(from.x);
+                let lane = rail_lane(from.x);
                 let tractor = self.nearest_tractor(lane.x, now);
                 self.tractor_to_rail(tractor, lane.x, now);
                 let stand = self.tractor_last(tractor);
@@ -516,7 +515,7 @@ impl Simulator {
                     let container = self.rail_exits.remove(position);
                     if let Some(slot) = self.slots[container] {
                         let target = at_wagon(wagon);
-                        let lane = self.rail_lane(target.x);
+                        let lane = rail_lane(target.x);
                         let (tractor, mut keys) = self.fetch_from_yard(container, slot, now);
                         let loaded = keys[keys.len() - 1].t + LOCK;
                         let turn = half_turns(&[self.tractor_last(tractor)]);
@@ -556,9 +555,9 @@ impl Simulator {
         let halt = info.keys[1];
         info.keys.push(Key { t: departs, ..halt });
         info.keys.push(Key {
-            t: departs + (FAR + 200.0 - TRAIN) / TRAIN_SPEED,
+            t: departs + (TRAIN - TRAIN_WAY) / TRAIN_SPEED,
             at: Point {
-                x: FAR + 200.0,
+                x: TRAIN_WAY,
                 ..halt.at
             },
             ..halt
@@ -567,23 +566,24 @@ impl Simulator {
             self.records[container].mark(Stage::TrainLeft, departs);
         }
         let track = (0..TRACKS.len())
-            .find(|&i| (self.geometry.road + TRACKS[i] - halt.at.z).abs() < 0.1)
+            .find(|&i| (TRACKS[i] - halt.at.z).abs() < 0.1)
             .unwrap_or(0);
         let pause = self.seconds(1800, 5400);
         self.schedule(departs + pause, Source::Train { track });
     }
 
-    pub(super) fn new_rail_cranes(road: f64) -> Vec<Crane> {
-        [150.0, -40.0]
-            .map(|x| {
+    pub(super) fn new_rail_cranes() -> Vec<Crane> {
+        (0..RAIL_CRANES)
+            .map(|side| {
+                let wagon = side * WAGONS / RAIL_CRANES + WAGONS / RAIL_CRANES / 2;
                 let at = Point {
-                    x,
+                    x: TRAIN + wagon_cell(wagon).x,
                     y: RAIL_CRANE_HEIGHT,
-                    z: road + RAIL_LANE,
+                    z: RAIL_LANE,
                 };
                 Crane::new(at, RAIL_CRANE_HEIGHT, true, 2.0, 1.6)
             })
-            .into()
+            .collect()
     }
 
     // --- Papers ---------------------------------------------------------------------------
@@ -705,6 +705,15 @@ impl Simulator {
         } else {
             ContainerSize::Twenty
         }
+    }
+}
+
+/// Place of a container on a tractor below the railway cranes.
+fn rail_lane(x: f64) -> Point {
+    Point {
+        x,
+        y: LOAD_HEIGHT,
+        z: RAIL_LANE,
     }
 }
 

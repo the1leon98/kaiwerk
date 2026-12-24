@@ -276,6 +276,39 @@ fn quay_cranes_keep_their_distance() {
     }
 }
 
+/// The cranes share their rails, and each is about 25 m wide.
+#[test]
+fn railway_cranes_keep_their_distance() {
+    let day = &day(DEMO_SEED, 24).1;
+    assert_eq!(day.rail_cranes.len(), 4);
+    for pair in day.rail_cranes.windows(2) {
+        for step in 0..8640 {
+            let t = f64::from(step) * 10.0;
+            let gap = at(&pair[1], t).x - at(&pair[0], t).x;
+            assert!(gap > 26.0, "{gap:.1} m at {t}");
+        }
+    }
+}
+
+/// Numbers that the real terminal in Altenwerder has as well.
+#[test]
+fn has_the_size_of_altenwerder() {
+    let (yard, day) = &*day(DEMO_SEED, 24);
+    let geometry = Geometry::new(yard.layout());
+    assert_eq!(yard.layout().blocks.len(), 26);
+    assert!(
+        yard.layout()
+            .blocks
+            .iter()
+            .all(|b| b.bays == 37 && b.rows == 10)
+    );
+    assert_eq!(day.quay_cranes.len(), 14);
+    assert_eq!(geometry.tracks.len(), 9);
+    // Containers never reach into the lanes at the ends of a block.
+    assert!(geometry.yard_start > geometry.waterside + 7.0);
+    assert!((geometry.yard_end - 385.0).abs() < 0.01);
+}
+
 #[test]
 fn steps_of_a_container_follow_each_other() {
     for seed in [DEMO_SEED, 1, 2] {
@@ -483,7 +516,7 @@ fn vehicles_never_touch_each_other_or_a_crane() {
         let geometry = Geometry::new(yard.layout());
         let fleet = vehicles(day);
         // Legs of the block cranes, which only drive along their rails.
-        let rails = 8.0 * geometry.row / 2.0 + 2.4;
+        let rails = geometry.crane_gauge / 2.0;
         for step in 0..28_800 {
             let t = f64::from(step) * 3.0;
             let mut cells: HashMap<(i32, i32), Vec<(usize, Footprint)>> = HashMap::new();
@@ -496,7 +529,7 @@ fn vehicles_never_touch_each_other_or_a_crane() {
                 for shape in footprints(*build, keys, t) {
                     if name.starts_with("carrier") {
                         assert!(
-                            shape.z - shape.half_width > 30.5,
+                            shape.z - shape.half_width > geometry.quay_rails[1] + 1.5,
                             "{name} below a quay crane"
                         );
                     }
