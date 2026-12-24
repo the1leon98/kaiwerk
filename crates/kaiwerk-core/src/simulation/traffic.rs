@@ -145,6 +145,9 @@ pub fn pose(keys: &[Key], t: f64) -> Key {
 
 /// Curvature of the path of the axles between two key frames and the length of this part.
 fn bend(a: &Key, b: &Key) -> (f64, f64) {
+    if a.heading == b.heading {
+        return (0.0, (b.at.x - a.at.x).distance(b.at.z - a.at.z));
+    }
     let axle = |key: &Key| {
         (
             key.at.x - key.heading.sine() * AXLES,
@@ -358,11 +361,61 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
     keys
 }
 
+/// Smallest and largest `x` and `z`. Comparing two of them is much faster than two shapes.
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    low: [f64; 2],
+    high: [f64; 2],
+}
+
+impl Bounds {
+    const NONE: Self = Self {
+        low: [f64::INFINITY; 2],
+        high: [f64::NEG_INFINITY; 2],
+    };
+
+    fn of(shape: &Footprint) -> Self {
+        let (sin, cos) = (shape.ahead[0].abs(), shape.ahead[1].abs());
+        let x = sin * shape.half_length + cos * shape.half_width;
+        let z = cos * shape.half_length + sin * shape.half_width;
+        Self {
+            low: [shape.x - x, shape.z - z],
+            high: [shape.x + x, shape.z + z],
+        }
+    }
+
+    fn with(self, other: Self) -> Self {
+        Self {
+            low: [0, 1].map(|axis| self.low[axis].min(other.low[axis])),
+            high: [0, 1].map(|axis| self.high[axis].max(other.high[axis])),
+        }
+    }
+
+    fn overlap(&self, other: &Self) -> bool {
+        self.low[0] < other.high[0]
+            && other.low[0] < self.high[0]
+            && self.low[1] < other.high[1]
+            && other.low[1] < self.high[1]
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Claim {
     from: f64,
     to: f64,
     shape: Footprint,
+    bounds: Bounds,
+}
+
+impl Claim {
+    fn new(from: f64, to: f64, shape: Footprint) -> Self {
+        Self {
+            from,
+            to,
+            shape,
+            bounds: Bounds::of(&shape),
+        }
+    }
 }
 
 /// Neighbouring claims of one vehicle, so that most others can be skipped at once.
@@ -372,9 +425,7 @@ struct Passage {
     from: f64,
     /// Endless as long as the departure is not planned.
     to: f64,
-    /// Smallest and largest `x` and `z`.
-    low: [f64; 2],
-    high: [f64; 2],
+    bounds: Bounds,
     claims: Vec<Claim>,
 }
 
@@ -384,8 +435,7 @@ impl Passage {
             vehicle,
             from: claim.from,
             to: claim.to,
-            low: [f64::INFINITY; 2],
-            high: [f64::NEG_INFINITY; 2],
+            bounds: Bounds::NONE,
             claims: Vec::new(),
         };
         passage.add(claim);
@@ -393,27 +443,36 @@ impl Passage {
     }
 
     fn add(&mut self, claim: Claim) {
-        let shape = claim.shape;
-        let (sin, cos) = (shape.ahead[0].abs(), shape.ahead[1].abs());
-        let size = [
-            sin * shape.half_length + cos * shape.half_width,
-            cos * shape.half_length + sin * shape.half_width,
-        ];
-        for (axis, middle) in [shape.x, shape.z].into_iter().enumerate() {
-            self.low[axis] = self.low[axis].min(middle - size[axis]);
-            self.high[axis] = self.high[axis].max(middle + size[axis]);
-        }
+        self.bounds = self.bounds.with(claim.bounds);
         self.to = self.to.max(claim.to);
         self.claims.push(claim);
+    }
+
+    /// Delays of this passage with which it meets another one, from and to.
+    fn conflict(&self, other: &Self, earliest: f64) -> Option<(f64, f64)> {
+        let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
+        for own in &self.claims {
+            if !own.bounds.overlap(&other.bounds) {
+                continue;
+            }
+            for claim in &other.claims {
+                let (from, to) = (claim.from - own.to - GAP, claim.to - own.from + GAP);
+                let known = hull.0 <= from && to <= hull.1;
+                if to > earliest
+                    && !known
+                    && claim.bounds.overlap(&own.bounds)
+                    && claim.shape.touches(&own.shape)
+                {
+                    hull = (hull.0.min(from), hull.1.max(to));
+                }
+            }
+        }
+        (hull.0 < hull.1).then_some((hull.0, hull.1 + 0.01))
     }
 
     fn cell(&self) -> (usize, usize) {
         let shape = self.claims[0].shape;
         cell(shape.x, shape.z)
-    }
-
-    fn is_near(&self, other: &Self) -> bool {
-        (0..2).all(|axis| self.low[axis] < other.high[axis] && other.low[axis] < self.high[axis])
     }
 }
 
@@ -445,11 +504,8 @@ fn passages(vehicle: usize, build: Build, keys: &[Key]) -> Vec<Passage> {
             let time = |part: f64| a.t + (b.t - a.t) * (step as f64 + part) / steps;
             let shapes = footprints(build, keys, time(0.5));
             for (list, shape) in lists.iter_mut().zip(shapes) {
-                let claim = Claim {
-                    from: time(0.0),
-                    to: time(1.0),
-                    shape: shape.grown(way / steps / 2.0 + SPACE, SPACE),
-                };
+                let claimed = shape.grown(way / steps / 2.0 + SPACE, SPACE);
+                let claim = Claim::new(time(0.0), time(1.0), claimed);
                 match list.last_mut() {
                     Some(last) if last.cell() == cell(shape.x, shape.z) => last.add(claim),
                     _ => list.push(Passage::new(vehicle, claim)),
@@ -483,16 +539,16 @@ impl Traffic {
 
     fn near(&self, own: &Passage) -> impl Iterator<Item = &Passage> {
         let (column, row) = own.cell();
-        // A passage can reach into the next cell and its vehicles further than their middle.
-        let rows = row.saturating_sub(2)..=(row + 2).min(ROWS - 1);
-        let columns = column.saturating_sub(2)..=(column + 2).min(COLUMNS - 1);
+        // The middle of every claim is in the cell, and no claim reaches out of it by half a cell.
+        let rows = row.saturating_sub(1)..=(row + 1).min(ROWS - 1);
+        let columns = column.saturating_sub(1)..=(column + 1).min(COLUMNS - 1);
         rows.flat_map(move |r| columns.clone().map(move |c| r * COLUMNS + c))
             .flat_map(|index| &self.cells[index])
             .filter(|other| {
                 other.vehicle != own.vehicle
                     && other.to.is_finite()
                     && other.to > own.from - GAP
-                    && other.is_near(own)
+                    && other.bounds.overlap(&own.bounds)
             })
     }
 
@@ -515,33 +571,31 @@ impl Traffic {
                 }
             }
         }
+        // Pairs that may get in conflict, and the smallest delay for which they do.
+        let mut pairs: Vec<(f64, &Passage, &Passage)> = trip
+            .iter()
+            .flat_map(|own| self.near(own).map(move |other| (own, other)))
+            .map(|(own, other)| (other.from - own.to - GAP, own, other))
+            .filter(|(_, own, other)| other.to - own.from + GAP > delay)
+            .collect();
+        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let earliest = delay;
+        // Most pairs only matter for a longer delay than necessary and are never compared.
+        let mut pairs = pairs.into_iter().peekable();
         // Delays that do not work, from and to.
         let mut blocked: Vec<(f64, f64)> = Vec::new();
-        for passage in trip {
-            for other in self.near(passage) {
-                let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
-                for own in &passage.claims {
-                    for claim in &other.claims {
-                        let (from, to) = (claim.from - own.to - GAP, claim.to - own.from + GAP);
-                        let known = hull.0 <= from && to <= hull.1;
-                        if to > delay && !known && claim.shape.touches(&own.shape) {
-                            hull = (hull.0.min(from), hull.1.max(to));
-                        }
-                    }
-                }
-                if hull.0 < hull.1 {
-                    blocked.push((hull.0, hull.1 + 0.01));
+        loop {
+            while let Some((_, own, other)) = pairs.next_if(|(from, ..)| *from <= delay) {
+                if other.to - own.from + GAP > delay {
+                    blocked.extend(own.conflict(other, earliest));
                 }
             }
-        }
-        blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (from, to) in blocked {
-            if from > delay {
-                break;
+            blocked.retain(|(_, to)| *to > delay);
+            match blocked.iter().find(|(from, _)| *from <= delay) {
+                Some((_, to)) => delay = *to,
+                None => return delay,
             }
-            delay = delay.max(to);
         }
-        delay
     }
 
     /// Plans a trip that starts at `from.t` or later, reserves its way and the place at its
@@ -594,11 +648,8 @@ fn stay(vehicle: usize, build: Build, keys: &[Key]) -> Vec<Passage> {
     footprints(build, keys, f64::INFINITY)
         .into_iter()
         .map(|shape| {
-            let claim = Claim {
-                from: keys[keys.len() - 1].t,
-                to: f64::INFINITY,
-                shape: shape.grown(SPACE, SPACE),
-            };
+            let from = keys[keys.len() - 1].t;
+            let claim = Claim::new(from, f64::INFINITY, shape.grown(SPACE, SPACE));
             Passage::new(vehicle, claim)
         })
         .collect()
