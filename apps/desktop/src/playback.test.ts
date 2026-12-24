@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Key } from './model';
-import { endOf, jointAngle, Playback, sample, startOf } from './playback';
+import { endOf, jointAngle, Playback, sample, startOf, Wheels } from './playback';
 import { demo, small } from './testData';
+
+function tail([, x, y, z, heading]: Key): [number, number, number, number] {
+  return [x, y, z, heading];
+}
 
 describe('path', () => {
   const keys = small.day.moves[0]?.keys ?? [];
@@ -18,6 +22,15 @@ describe('path', () => {
     [0, 0, 0, 0, 0],
     [10, 10, 0, 10, Math.PI / 2],
   ];
+
+  it('rolls the wheels backwards when a vehicle backs', () => {
+    const forth = new Wheels(curve);
+    expect(forth.distance(10)).toBeCloseTo((Math.PI / 2) * 10);
+    expect(forth.curve(5)).toBeCloseTo(0.1);
+    const back = new Wheels([...curve].reverse().map((key, i): Key => [i * 10, ...tail(key)]));
+    expect(back.distance(10)).toBeCloseTo((-Math.PI / 2) * 10);
+    expect(back.curve(5)).toBeCloseTo(0.1);
+  });
 
   it('drives along a circle when the heading changes', () => {
     for (let time = 0; time <= 10; time += 1) {

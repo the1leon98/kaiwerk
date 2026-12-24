@@ -379,11 +379,72 @@ fn vehicles(day: &Day) -> Vec<(String, Build, &[Key])> {
     list
 }
 
+/// Forklifts of the warehouse. Their hall has its own ground, trucks only stand at its doors.
+fn forklifts(day: &Day) -> Vec<(String, Build, &[Key])> {
+    let paths = day.warehouse.forklifts.iter().enumerate();
+    paths
+        .map(|(index, keys)| (format!("forklift {index}"), Build::Forklift, &keys[..]))
+        .collect()
+}
+
+#[test]
+fn forklifts_never_touch_each_other_or_a_rack() {
+    for seed in [DEMO_SEED, 1, 2] {
+        let day = &day(seed, 24).1;
+        let fleet = forklifts(day);
+        let racks = &day.warehouse.racks;
+        let length = (racks.columns - 1) as f64 * racks.column;
+        for step in 0..86_400 {
+            let t = f64::from(step);
+            let shapes: Vec<Footprint> = fleet
+                .iter()
+                .flat_map(|(_, build, keys)| footprints(*build, keys, t))
+                .collect();
+            for (index, shape) in shapes.iter().enumerate() {
+                for other in &shapes[..index] {
+                    assert!(!shape.touches(other), "{index} at {t}: {shape:?} {other:?}");
+                }
+                // Only the forks and their pallet go into a rack, straight ahead.
+                if shape.ahead[0].abs() > 0.999 {
+                    continue;
+                }
+                for rack in 0..racks.count {
+                    let shelves = Footprint {
+                        x: racks.first + rack as f64 * racks.pitch,
+                        z: racks.start + length / 2.0,
+                        ahead: [0.0, 1.0],
+                        half_length: length / 2.0 + 0.7,
+                        half_width: 1.32,
+                    };
+                    assert!(!shape.touches(&shelves), "{index} in rack {rack} at {t}");
+                }
+            }
+        }
+    }
+}
+
+/// A pallet lies on the forks when it leaves its rack and when it reaches it.
+#[test]
+fn forks_reach_the_pallets() {
+    let warehouse = &day(DEMO_SEED, 24).1.warehouse;
+    for carry in &warehouse.carries {
+        let time = if carry.out { carry.pick } else { carry.drop };
+        let key = pose(&warehouse.forklifts[carry.forklift], time);
+        let [x, y, z] = warehouse.lots[carry.lot].at[carry.pallet];
+        let forks = (
+            key.at.x + key.heading.sin() * 1.38,
+            key.at.z + key.heading.cos() * 1.38,
+        );
+        assert!((forks.0 - x).hypot(forks.1 - z) < 0.03, "{carry:?}");
+        assert!((key.at.y - y).abs() < 0.15, "{carry:?}");
+    }
+}
+
 /// The wheels roll: what stands on the axles never moves sideways and never turns on the spot.
 #[test]
 fn vehicles_never_slide_sideways() {
     let day = &day(DEMO_SEED, 24).1;
-    for (name, build, keys) in vehicles(day) {
+    for (name, build, keys) in vehicles(day).into_iter().chain(forklifts(day)) {
         for pair in keys.windows(2) {
             for part in 0..4 {
                 let time = |i: i32| pair[0].t + (pair[1].t - pair[0].t) * f64::from(i) / 4.0;

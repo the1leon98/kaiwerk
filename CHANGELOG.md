@@ -32,6 +32,8 @@ All notable changes to KAIWERK are listed here.
 ### Changed
 - Every type of ship has its own hull, deckhouse, funnel and color. The bridge stands at the bow, in the middle or
   at the stern, as on the real ships.
+- Forklifts drive like real ones: they steer with the back wheels, follow curves, back out of racks and
+  containers, lift only while they stand, and wait until their way is free.
 - Detailed forklifts with a moving mast, six kinds of packed goods, and trucks with grille, mirrors, tanks and rims.
 - The dark appearance is the standard and shows the terminal on black. Color marks moving containers.
 - Detailed models of ships, cranes, trucks, transport vehicles and containers with real shadows. Light and

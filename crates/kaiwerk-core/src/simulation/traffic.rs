@@ -27,6 +27,8 @@ pub enum Build {
     Carrier,
     /// Tractor with a trailer. The position is the middle of the container on the trailer.
     Truck,
+    /// Steers with the wheels at the back. The position is the axle in front, below the mast.
+    Forklift,
 }
 
 /// Distance from the middle of the container back to the axles of the trailer. They follow the
@@ -38,7 +40,7 @@ pub const JOINT: f64 = 5.1;
 impl Build {
     pub const fn axles(self) -> f64 {
         match self {
-            Self::Carrier => 0.0,
+            Self::Carrier | Self::Forklift => 0.0,
             Self::Truck => AXLES,
         }
     }
@@ -47,6 +49,22 @@ impl Build {
         match self {
             Self::Carrier => 10.0,
             Self::Truck => 12.0,
+            Self::Forklift => 1.3,
+        }
+    }
+
+    const fn corner_speed(self) -> f64 {
+        match self {
+            Self::Carrier | Self::Truck => CORNER_SPEED,
+            Self::Forklift => 1.4,
+        }
+    }
+
+    const fn backing_speed(self) -> f64 {
+        match self {
+            Self::Carrier => SPEED,
+            Self::Truck => BACKING_SPEED,
+            Self::Forklift => 1.8,
         }
     }
 }
@@ -213,6 +231,8 @@ pub fn footprints(build: Build, keys: &[Key], t: f64) -> Vec<Footprint> {
     let (x, z, heading) = (at.at.x, at.at.z, at.heading);
     match build {
         Build::Carrier => vec![Footprint::new(x, z, heading, -7.4, 7.4, 1.5)],
+        // With a pallet on its forks.
+        Build::Forklift => vec![Footprint::new(x, z, heading, -2.2, 2.0, 0.65)],
         Build::Truck => {
             let (sin, cos) = heading.sine_cosine();
             let front = heading + joint_angle(keys, t);
@@ -306,13 +326,12 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
     for part in &route.parts {
         let (start, list) = pieces(part, build.radius());
         let forward = (start - heading).cosine() > 0.0;
-        let slow = !forward && build == Build::Truck;
-        let top = if slow {
-            route.speed.min(BACKING_SPEED)
-        } else {
+        let top = if forward {
             route.speed
+        } else {
+            route.speed.min(build.backing_speed())
         };
-        let corner = top.min(CORNER_SPEED);
+        let corner = top.min(build.corner_speed());
         let side = if forward { 0.0 } else { PI };
         let mut push = |t: f64, x: f64, z: f64, heading: f64| {
             let at = Point {
@@ -448,6 +467,15 @@ impl Passage {
         self.claims.push(claim);
     }
 
+    fn postpone(&mut self, delay: f64) {
+        self.from += delay;
+        self.to += delay;
+        for claim in &mut self.claims {
+            claim.from += delay;
+            claim.to += delay;
+        }
+    }
+
     /// Delays of this passage with which it meets another one, from and to.
     fn conflict(&self, other: &Self, earliest: f64) -> Option<(f64, f64)> {
         let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
@@ -481,6 +509,7 @@ const COLUMNS: usize = 100;
 const ROWS: usize = 22;
 
 /// Who uses which ground at which time.
+#[derive(Debug, Clone)]
 pub struct Traffic {
     cells: Vec<Vec<Passage>>,
     cleaned: f64,
@@ -610,17 +639,26 @@ impl Traffic {
         }
         self.leave(vehicle, keys[0].t);
         for passage in trip.iter_mut().chain(&mut goal) {
-            passage.from += delay;
-            passage.to += delay;
-            for claim in &mut passage.claims {
-                claim.from += delay;
-                claim.to += delay;
-            }
+            passage.postpone(delay);
         }
         for passage in trip.into_iter().chain(goal) {
             self.add(passage);
         }
         keys
+    }
+
+    /// Reserves the way of a finished trip with all its stops. Returns the seconds it has to wait
+    /// before. The places at both ends must be beside the ways of all others.
+    pub fn reserve(&mut self, vehicle: usize, build: Build, keys: &[Key]) -> f64 {
+        let mut trip = passages(vehicle, build, keys);
+        let delay = self.delay(&trip, &[]);
+        for passage in &mut trip {
+            passage.postpone(delay);
+        }
+        for passage in trip {
+            self.add(passage);
+        }
+        delay
     }
 
     /// A vehicle stands at the end of its path from now on.

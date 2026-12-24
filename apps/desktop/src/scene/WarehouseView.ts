@@ -1,24 +1,36 @@
 import * as THREE from 'three';
 import type { Carry, Geometry, Warehouse } from '../model';
-import { sample, type Playback } from '../playback';
+import { sample, Wheels, type Playback } from '../playback';
 import { addMesh, addModel, Cover, type Paints } from './meshes';
 import { glowing, type Palette } from './palette';
-import { carriage, forklift, mastStage, stageHeights } from './forklift';
+import {
+  carriage,
+  forklift,
+  FRONT_AXLE,
+  FRONT_WHEEL,
+  mastStage,
+  REAR_WHEEL,
+  stageHeights,
+  wheel,
+  WHEELBASE,
+} from './forklift';
 import { goodsColor, goodsShapes, shapeOf } from './goods';
 import { offices, officeShell } from './offices';
 import type { Vec } from './shapes';
 import { storehouseInside, storehouseShell } from './storehouse';
 
-/** Distance of the forks from the middle of a forklift. */
-const FORKS = 2;
-/** Seconds in which the forks reach into a rack or a container. */
-const REACH = 2.5;
+/** Distance from the front axle of a forklift to the middle of a pallet, see warehouse.rs. */
+const FORKS = 1.38;
 const GLOW_LIMIT = 80;
 
 interface Forklift {
   body: THREE.Group;
   forks: THREE.Mesh;
   stages: [outer: THREE.Mesh, inner: THREE.Mesh];
+  front: THREE.Group;
+  /** The wheels at the back also turn to the side. */
+  rear: THREE.Group[];
+  wheels: Wheels;
 }
 
 type Pallets = THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -89,15 +101,39 @@ export class WarehouseView {
 
     const model = forklift();
     const [forks, outer, inner] = [carriage(), mastStage(false), mastStage(true)];
-    this.forklifts = this.data.forklifts.map(() => {
+    const [big, small] = [wheel(FRONT_WHEEL), wheel(REAR_WHEEL)];
+    this.forklifts = this.data.forklifts.map((keys) => {
+      // The position of a forklift is its front axle.
+      const vehicle = new THREE.Group();
       const body = new THREE.Group();
+      body.position.z = -FRONT_AXLE;
+      vehicle.add(body);
       addModel(body, model, paints);
+      const front = new THREE.Group();
+      front.position.y = FRONT_WHEEL.radius;
+      vehicle.add(front);
+      const rear: THREE.Group[] = [];
+      for (const side of [-1, 1]) {
+        const own = new THREE.Group();
+        own.position.x = side * FRONT_WHEEL.x;
+        front.add(own);
+        addModel(own, big, paints);
+        const steered = new THREE.Group();
+        steered.position.set(side * REAR_WHEEL.x, REAR_WHEEL.radius, -WHEELBASE);
+        steered.rotation.order = 'YXZ';
+        vehicle.add(steered);
+        addModel(steered, small, paints);
+        rear.push(steered);
+      }
       const lift: Forklift = {
-        body,
+        body: vehicle,
+        front,
+        rear,
+        wheels: new Wheels(keys),
         forks: addMesh(body, forks, paints.color),
         stages: [addMesh(body, outer, paints.color), addMesh(body, inner, paints.color)],
       };
-      this.inside.add(body);
+      this.inside.add(vehicle);
       return lift;
     });
   }
@@ -149,6 +185,13 @@ export class WarehouseView {
       const pose = sample(keys, time);
       lift.body.position.set(pose.x, 0.1, pose.z);
       lift.body.rotation.y = pose.heading;
+      const way = lift.wheels.distance(time);
+      lift.front.rotation.x = (way / FRONT_WHEEL.radius) % (Math.PI * 2);
+      const steer = -Math.atan(WHEELBASE * lift.wheels.curve(time));
+      for (const own of lift.rear) {
+        own.rotation.y = steer;
+        own.rotation.x = (way / REAR_WHEEL.radius) % (Math.PI * 2);
+      }
       const height = Math.max(0.05, pose.y - 0.1);
       lift.forks.position.y = height;
       stageHeights(height).forEach((stage, index) => {
@@ -184,18 +227,16 @@ export class WarehouseView {
       const inRack = carry ? !carry.out && !carried : lot.container === null;
       const glows = lotIndex === this.selected;
       if (carried) {
-        this.placeOnForks(matrix, carry, at, time);
+        this.placeOnForks(matrix, carry, time);
         if (glows) show(this.chosen, chosen, shape);
         else show(this.moved, moved, shape);
       } else if (inRack && glows) {
-        matrix.makeTranslation(...at);
+        this.placeInRack(matrix, at);
         show(this.chosen, chosen, shape);
       }
       const rests = inRack && !glows;
-      this.goods[shape]?.setMatrixAt(
-        this.places[pallet] ?? 0,
-        rests ? matrix.makeTranslation(...at) : hidden,
-      );
+      if (rests) this.placeInRack(matrix, at);
+      this.goods[shape]?.setMatrixAt(this.places[pallet] ?? 0, rests ? matrix : hidden);
     });
     this.moved.forEach((mesh, shape) => (mesh.count = moved[shape] ?? 0));
     this.chosen.forEach((mesh, shape) => (mesh.count = chosen[shape] ?? 0));
@@ -205,18 +246,18 @@ export class WarehouseView {
     }
   }
 
-  private placeOnForks(matrix: THREE.Matrix4, carry: Carry, at: Vec, time: number): void {
-    const pose = sample(this.data.forklifts[carry.forklift] ?? [], time);
-    // Goods slide between the rack and the forks.
-    const away = carry.out ? time - carry.pick : carry.drop - time;
-    const share = THREE.MathUtils.clamp(away / REACH, 0, 1);
-    const forks = new THREE.Vector3(
-      pose.x + Math.sin(pose.heading) * FORKS,
-      pose.y + 0.05,
-      pose.z + Math.cos(pose.heading) * FORKS,
-    );
-    const point = new THREE.Vector3(...at).lerp(forks, share);
-    matrix.makeRotationY(pose.heading).setPosition(point);
+  /** Pallets stand as the forklift has left them, their front points to the aisle. */
+  private placeInRack(matrix: THREE.Matrix4, at: Vec): void {
+    const { first, pitch } = this.data.racks;
+    const side = (at[0] - first) / pitch;
+    matrix.makeRotationY(side < Math.round(side) ? Math.PI / 2 : -Math.PI / 2).setPosition(...at);
+  }
+
+  private placeOnForks(matrix: THREE.Matrix4, carry: Carry, time: number): void {
+    const { x, y, z, heading } = sample(this.data.forklifts[carry.forklift] ?? [], time);
+    matrix
+      .makeRotationY(heading)
+      .setPosition(x + Math.sin(heading) * FORKS, y, z + Math.cos(heading) * FORKS);
   }
 
   /** Middle and size of the goods of one receiver, or null if none are left. */

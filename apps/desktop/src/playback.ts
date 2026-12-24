@@ -65,17 +65,55 @@ export const JOINT = 5.1;
 /** The tractor turns in and out over this distance. */
 const STEERING = 7;
 
-/** Curvature of the path of the trailer axles between two key frames, and its length. */
-function bend(a: Key, b: Key): [number, number] {
-  const dx = b[1] - a[1] - (Math.sin(b[4]) - Math.sin(a[4])) * AXLES;
-  const dz = b[3] - a[3] - (Math.cos(b[4]) - Math.cos(a[4])) * AXLES;
+/**
+ * Curvature of the path of the axles between two key frames, its length, and 1 or -1 for the
+ * direction. The axles are behind the position of the vehicle.
+ */
+function bend(a: Key, b: Key, axles: number): [curve: number, length: number, sign: number] {
+  const dx = b[1] - a[1] - (Math.sin(b[4]) - Math.sin(a[4])) * axles;
+  const dz = b[3] - a[3] - (Math.cos(b[4]) - Math.cos(a[4])) * axles;
   const chord = Math.hypot(dx, dz);
-  if (chord < 1e-6) return [0, 0];
+  if (chord < 1e-6) return [0, 0, 1];
   const turn = b[4] - a[4];
   const middle = (a[4] + b[4]) / 2;
   const sign = Math.sign(dx * Math.sin(middle) + dz * Math.cos(middle));
   const length = Math.abs(turn) < 1e-6 ? chord : (chord * turn) / 2 / Math.sin(turn / 2);
-  return [(sign * turn) / length, length];
+  return [(sign * turn) / length, length, sign];
+}
+
+/** How the wheels of a vehicle turn whose position is its fixed axle. */
+export class Wheels {
+  /** Metres driven until every key frame, less when backing. */
+  private readonly driven: number[] = [0];
+  private readonly curves: number[] = [];
+
+  constructor(private readonly keys: Key[]) {
+    keys.slice(1).forEach((key, index) => {
+      const before = keys[index] ?? key;
+      const [curve, length, sign] = bend(before, key, 0);
+      this.driven.push((this.driven[index] ?? 0) + sign * length);
+      // The wheels keep their angle while the vehicle stands.
+      this.curves.push(length > 0 ? curve : (this.curves[index - 1] ?? 0));
+    });
+  }
+
+  distance(time: number): number {
+    const index = keyAt(this.keys, time);
+    const [a, b] = [this.keys[index], this.keys[index + 1]];
+    const from = this.driven[index] ?? 0;
+    if (!a || !b || time <= a[0]) return from;
+    const share = (time - a[0]) / (b[0] - a[0]);
+    return from + ((this.driven[index + 1] ?? from) - from) * share;
+  }
+
+  /** Curvature of the way. The driver turns the wheels within about a second. */
+  curve(time: number): number {
+    let sum = 0;
+    for (let step = -3; step <= 3; step += 1) {
+      sum += this.curves[keyAt(this.keys, time + step * 0.15)] ?? 0;
+    }
+    return sum / 7;
+  }
 }
 
 /** Angle between tractor and trailer. A trailer only follows an arc behind a turned tractor. */
@@ -91,7 +129,7 @@ export function jointAngle(keys: Key[], time: number): number {
       const [from, to] = [keys[i], keys[i + 1]];
       if (!from || (!to && step > 0)) break;
       if (!to) continue;
-      const [curve, length] = bend(from, to);
+      const [curve, length] = bend(from, to, AXLES);
       const part = i !== index ? 1 : step > 0 ? 1 - share : share;
       const way = Math.min(length * part, left);
       sum += curve * way;
