@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::container::ContainerSize;
-use crate::layout::{Slot, TerminalLayout};
+use crate::layout::{BlockKind, Slot, TerminalLayout};
 
 pub const BAY: f64 = 6.5;
 pub const ROW: f64 = 2.8;
@@ -21,14 +21,40 @@ pub const QUAY_LANE: f64 = 17.0;
 pub const DRIVE_LANES: [f64; 2] = [35.0, 40.0];
 /// Transport vehicles hand over to the block crane here.
 pub const WATERSIDE: f64 = 60.0;
-/// Centre line of a ship at the quay.
-pub const BERTH: f64 = -19.0;
 /// Vehicles stand side by side in these lanes at both ends of a block.
 pub const TRANSFER_LANES: [f64; 3] = [0.0, -7.0, 7.0];
 /// Height of a container on a vehicle.
 pub const LOAD_HEIGHT: f64 = 1.4;
-/// Height of the ship deck above the quay.
-pub const DECK: f64 = 3.0;
+/// The quay reaches from `-QUAY_HALF` to `QUAY_HALF`.
+pub const QUAY_HALF: f64 = 620.0;
+/// Trucks and trains leave the picture at this distance.
+pub const FAR: f64 = 1100.0;
+/// Trucks stop here at the gate.
+pub const GATE: f64 = -560.0;
+/// Distance of the gate lanes from the centre of the road.
+pub const LANES_IN: [f64; 3] = [3.5, 9.5, 15.5];
+pub const LANES_OUT: [f64; 2] = [-3.5, -9.5];
+/// Entrance and exit of the X-ray tunnel. Trucks drive through it slowly.
+pub const SCANNER: [f64; 2] = [322.0, 368.0];
+pub const SCANNER_LANE: f64 = 262.0;
+/// Containers wait here for the result of the X-ray picture.
+pub const RESULT_BAYS: [f64; 4] = [392.0, 400.0, 408.0, 416.0];
+pub const RESULT_Z: f64 = 238.0;
+/// Doors of the hall in which customs opens containers.
+pub const INSPECTION_DOORS: [f64; 4] = [436.0, 445.0, 454.0, 463.0];
+pub const INSPECTION_Z: f64 = 222.0;
+/// Doors of the warehouse.
+pub const WAREHOUSE_DOORS: [f64; 8] = [500.0, 512.0, 524.0, 536.0, 548.0, 560.0, 572.0, 584.0];
+pub const WAREHOUSE_DOCK: f64 = 282.0;
+/// Walls of the warehouse along `x` and `z`.
+pub const WAREHOUSE: [f64; 4] = [488.0, 602.0, 172.0, 274.5];
+/// Railway behind the road, counted from the road.
+pub const RAIL_LANE: f64 = 24.0;
+pub const TRACKS: [f64; 3] = [33.0, 38.5, 44.0];
+/// Middle of a train at the platform, distance of its wagons and height of a wagon.
+pub const TRAIN: f64 = 60.0;
+pub const WAGON: f64 = 14.4;
+pub const WAGON_HEIGHT: f64 = 1.2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Point {
@@ -51,7 +77,23 @@ pub struct Geometry {
     pub waterside: f64,
     pub landside: f64,
     pub road: f64,
-    pub deck: f64,
+    pub quay_half: f64,
+    pub gate: f64,
+    pub lanes_in: [f64; 3],
+    pub lanes_out: [f64; 2],
+    pub scanner: [f64; 2],
+    pub scanner_lane: f64,
+    pub result_bays: [f64; 4],
+    pub result_z: f64,
+    pub inspection_doors: [f64; 4],
+    pub inspection_z: f64,
+    pub warehouse: [f64; 4],
+    pub warehouse_doors: [f64; 8],
+    pub warehouse_dock: f64,
+    pub rail_lane: f64,
+    pub tracks: [f64; 3],
+    pub train: f64,
+    pub wagon: f64,
 }
 
 impl Geometry {
@@ -61,18 +103,26 @@ impl Geometry {
             .iter()
             .map(|block| f64::from(block.rows) * ROW + BLOCK_GAP)
             .collect();
-        let width: f64 = widths.iter().sum();
+        // The yard is in the middle, the depot follows on its right side.
+        let is_storage = |index: usize| layout.blocks[index].kind == BlockKind::Storage;
+        let width: f64 = (0..widths.len())
+            .filter(|&i| is_storage(i))
+            .map(|i| widths[i])
+            .sum();
         let mut before = 0.0;
         let block_centers = widths
             .iter()
-            .map(|own| {
-                let center = width / 2.0 - before - own / 2.0;
-                before += own;
+            .enumerate()
+            .map(|(index, own)| {
+                let gap = if is_storage(index) { 0.0 } else { BLOCK_GAP };
+                let center = width / 2.0 - before - gap - own / 2.0;
+                before += own + gap;
                 center
             })
             .collect();
         let bays = layout.blocks.iter().map(|b| b.bays).max().unwrap_or(0);
         let yard_end = YARD_START + f64::from(bays) * BAY;
+        let road = yard_end + 36.0;
         Self {
             bay: BAY,
             row: ROW,
@@ -83,8 +133,24 @@ impl Geometry {
             block_centers,
             waterside: WATERSIDE,
             landside: yard_end + 12.0,
-            road: yard_end + 36.0,
-            deck: DECK,
+            road,
+            quay_half: QUAY_HALF,
+            gate: GATE,
+            lanes_in: LANES_IN,
+            lanes_out: LANES_OUT,
+            scanner: SCANNER,
+            scanner_lane: SCANNER_LANE,
+            result_bays: RESULT_BAYS,
+            result_z: RESULT_Z,
+            inspection_doors: INSPECTION_DOORS,
+            inspection_z: INSPECTION_Z,
+            warehouse: WAREHOUSE,
+            warehouse_doors: WAREHOUSE_DOORS,
+            warehouse_dock: WAREHOUSE_DOCK,
+            rail_lane: road + RAIL_LANE,
+            tracks: TRACKS.map(|z| road + z),
+            train: TRAIN,
+            wagon: WAGON,
         }
     }
 
@@ -97,10 +163,5 @@ impl Geometry {
             y: f64::from(slot.tier) * TIER,
             z: YARD_START + (f64::from(slot.bay) + f64::from(size.bays()) / 2.0) * BAY,
         }
-    }
-
-    /// Centre of a berth along the quay.
-    pub fn berth(&self, index: usize, berths: usize) -> f64 {
-        self.width * (0.5 - (index as f64 + 0.5) / berths as f64)
     }
 }

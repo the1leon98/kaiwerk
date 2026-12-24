@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use kaiwerk_core::demo::{DEMO_SEED, demo_yard};
 use kaiwerk_core::geometry::{Geometry, Point};
+use kaiwerk_core::journey::{Check, STAGES, Stage, Trade};
 use kaiwerk_core::simulation::{Day, Key, MoveKind, Place, simulate};
 use kaiwerk_core::{ContainerSize, Yard};
 
@@ -59,7 +60,9 @@ fn replay(yard: &Yard, day: &Day) {
                     assert_eq!(sizes[below], sizes[item.container], "mixed stack at {t}");
                 }
                 stack.push(item.container);
-                assert!(stack.len() <= 4);
+                assert!(
+                    stack.len() <= usize::from(yard.layout().blocks[usize::from(slot.block)].tiers)
+                );
             } else {
                 assert_eq!(stack.pop(), Some(item.container), "pick-up at {t}");
             }
@@ -105,12 +108,21 @@ fn time_never_runs_backwards_and_nothing_jumps() {
     day.block_cranes
         .iter()
         .for_each(|k| check("block crane", k, 4.0));
-    day.vehicles.iter().for_each(|k| check("vehicle", k, 5.1));
-    day.trucks.iter().for_each(|k| check("truck", k, 5.1));
-    day.ships.iter().for_each(|s| check("ship", &s.keys, 2.1));
+    day.vehicles.iter().for_each(|k| check("vehicle", k, 6.1));
+    day.trucks.iter().for_each(|k| check("truck", k, 6.1));
+    day.tractors.iter().for_each(|k| check("tractor", k, 6.1));
+    day.rail_cranes
+        .iter()
+        .for_each(|k| check("rail crane", k, 3.0));
+    day.trains.iter().for_each(|t| check("train", &t.keys, 5.1));
+    day.warehouse
+        .forklifts
+        .iter()
+        .for_each(|k| check("forklift", k, 3.0));
+    day.ships.iter().for_each(|s| check("ship", &s.keys, 3.6));
     day.moves
         .iter()
-        .for_each(|m| check("container", &m.keys, 5.1));
+        .for_each(|m| check("container", &m.keys, 6.1));
 }
 
 #[test]
@@ -135,7 +147,15 @@ fn moves_start_and_end_where_they_say() {
                     assert!(key.t >= ship.berthed);
                     assert!(ship.departs.is_none_or(|departs| key.t <= departs));
                 }
-                Place::Truck { .. } => assert!(key.at.x.abs() > 300.0),
+                Place::Train { train, at } => {
+                    let train = &day.trains[train];
+                    let middle = train.keys[1].at;
+                    assert!((middle.x + at.x - key.at.x).abs() < 0.01);
+                    assert!(key.t >= train.halts);
+                    assert!(train.departs.is_none_or(|departs| key.t <= departs));
+                }
+                Place::Area { at, .. } => assert!(distance(at, key.at) < 0.01),
+                Place::Truck { .. } => assert!(key.at.x.abs() > 1000.0),
             }
         }
     }
@@ -151,6 +171,9 @@ fn a_day_contains_all_kinds_of_work() {
         count(MoveKind::Delivery),
         count(MoveKind::Pickup),
         count(MoveKind::Rehandle),
+        count(MoveKind::Customs),
+        count(MoveKind::Rail),
+        count(MoveKind::Warehouse),
     ];
     println!("moves {counts:?}, ships {}", day.ships.len());
     for ship in &day.ships {
@@ -178,6 +201,149 @@ fn a_day_contains_all_kinds_of_work() {
         long(MoveKind::Pickup),
         long(MoveKind::Delivery)
     );
-    assert!(counts.iter().all(|&n| n > 50), "{counts:?}");
+    assert!(counts.iter().all(|&n| n > 12), "{counts:?}");
     assert!(day.ships.len() >= 4);
+}
+
+fn at(keys: &[Key], t: f64) -> Point {
+    let next = keys.partition_point(|key| key.t <= t);
+    if next == 0 {
+        return keys[0].at;
+    }
+    let a = keys[next - 1];
+    let Some(b) = keys.get(next) else { return a.at };
+    let share = (t - a.t) / (b.t - a.t);
+    Point {
+        x: a.at.x + (b.at.x - a.at.x) * share,
+        y: 0.0,
+        z: a.at.z + (b.at.z - a.at.z) * share,
+    }
+}
+
+#[test]
+fn ships_never_touch_each_other() {
+    for seed in [DEMO_SEED, 1, 2, 3] {
+        let (_, day) = day(seed, 24);
+        for (index, a) in day.ships.iter().enumerate() {
+            for b in &day.ships[index + 1..] {
+                let class = |kind| day.ship_classes.iter().find(|c| c.kind == kind).unwrap();
+                let (first, second) = (class(a.kind), class(b.kind));
+                let length = f64::midpoint(first.length, second.length) + 20.0;
+                let beam = f64::midpoint(first.beam, second.beam) + 5.0;
+                let there = |ship: &kaiwerk_core::simulation::Ship, t: f64| {
+                    let end = ship.keys[ship.keys.len() - 1].t;
+                    t >= ship.keys[0].t && (ship.departs.is_none() || t <= end)
+                };
+                for step in 0..8640 {
+                    let t = f64::from(step) * 10.0;
+                    if !there(a, t) || !there(b, t) {
+                        continue;
+                    }
+                    let (p, q) = (at(&a.keys, t), at(&b.keys, t));
+                    assert!(
+                        (p.x - q.x).abs() > length || (p.z - q.z).abs() > beam,
+                        "{} and {} at {t}",
+                        a.name,
+                        b.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn quay_cranes_keep_their_distance() {
+    let (_, day) = day(DEMO_SEED, 24);
+    for pair in day.quay_cranes.windows(2) {
+        for step in 0..8640 {
+            let t = f64::from(step) * 10.0;
+            let gap = (at(&pair[0], t).x - at(&pair[1], t).x).abs();
+            assert!(gap > 24.0, "{gap:.1} m at {t}");
+        }
+    }
+}
+
+#[test]
+fn steps_of_a_container_follow_each_other() {
+    for seed in [DEMO_SEED, 1, 2] {
+        let (_, day) = day(seed, 24);
+        for (index, cargo) in day.cargo.iter().enumerate() {
+            let mut last = i64::MIN;
+            let mut open = false;
+            for &(stage, time) in &cargo.steps {
+                let Some(time) = time else {
+                    open = true;
+                    continue;
+                };
+                assert!(
+                    !open,
+                    "container {index}: {:?} after an open step",
+                    STAGES[stage]
+                );
+                assert!(
+                    time >= last,
+                    "container {index}: {:?} too early",
+                    STAGES[stage]
+                );
+                last = time;
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_leaves_before_customs_and_shipping_line_agree() {
+    let (_, day) = day(DEMO_SEED, 24);
+    let time = |container: usize, stage: Stage| {
+        day.cargo[container]
+            .steps
+            .iter()
+            .find(|step| STAGES[step.0] == stage)
+            .and_then(|step| step.1)
+    };
+    for item in &day.moves {
+        let cargo = &day.cargo[item.container];
+        let leaves = match item.kind {
+            MoveKind::Pickup => true,
+            MoveKind::Rail => matches!(item.to, Place::Train { .. }),
+            MoveKind::Warehouse => matches!(item.from, Place::Yard { .. }),
+            _ => false,
+        };
+        if leaves && cargo.trade == Trade::Import {
+            let released = time(item.container, Stage::Released).unwrap() as f64;
+            assert!(released <= item.start() + 1.0);
+        }
+        if item.kind == MoveKind::Export && cargo.trade == Trade::Export {
+            let cleared = time(item.container, Stage::ExportCleared).unwrap() as f64;
+            assert!(cleared <= item.start() + 1.0);
+        }
+    }
+    let count = |check| day.cargo.iter().filter(|c| c.check == check).count();
+    assert!(count(Check::Xray) > count(Check::Inspection));
+    assert!(count(Check::Inspection) > 5);
+}
+
+#[test]
+fn pallets_are_never_in_two_places() {
+    let (_, day) = day(DEMO_SEED, 24);
+    let warehouse = &day.warehouse;
+    let mut places = std::collections::HashSet::new();
+    for lot in &warehouse.lots {
+        assert_eq!(lot.at.len(), lot.pallets);
+        for at in &lot.at {
+            assert!(
+                places.insert(at.map(|v| (v * 100.0) as i64)),
+                "{at:?} is used twice"
+            );
+        }
+    }
+    for forklift in 0..warehouse.forklifts.len() {
+        let mut last = 0.0;
+        for carry in warehouse.carries.iter().filter(|c| c.forklift == forklift) {
+            assert!(carry.pick >= last && carry.drop > carry.pick);
+            last = carry.drop;
+        }
+    }
+    assert!(warehouse.lots.iter().any(|lot| lot.container.is_some()));
 }

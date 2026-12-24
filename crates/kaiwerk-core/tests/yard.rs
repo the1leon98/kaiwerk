@@ -2,8 +2,8 @@
 
 use kaiwerk_core::demo::{DEMO_SEED, demo_layout, demo_yard};
 use kaiwerk_core::{
-    Block, Container, ContainerId, ContainerKind, ContainerSize, Departure, Slot, TerminalLayout,
-    TerminalSnapshot, Yard, YardError,
+    Block, BlockKind, Container, ContainerId, ContainerKind, ContainerSize, Departure, Slot,
+    TerminalLayout, TerminalSnapshot, Yard, YardError,
 };
 
 fn small_layout() -> TerminalLayout {
@@ -11,6 +11,7 @@ fn small_layout() -> TerminalLayout {
         name: "Test".into(),
         blocks: vec![Block {
             name: "A".into(),
+            kind: BlockKind::Storage,
             bays: 4,
             rows: 1,
             tiers: 3,

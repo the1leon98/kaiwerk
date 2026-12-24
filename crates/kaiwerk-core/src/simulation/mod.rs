@@ -5,54 +5,55 @@
 //! vehicles do not block each other on the road. This shows the flow of work, it does not
 //! replace a planning study.
 
+mod landside;
+
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use serde::Serialize;
 
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
+use crate::fleet::{self, BERTHS, ShipClass, ShipType};
 use crate::geometry::{
-    BERTH, DECK, DRIVE_LANES, Geometry, LOAD_HEIGHT, Point, QUAY_LANE, TIER, TRANSFER_LANES,
-    WATERSIDE,
+    DRIVE_LANES, GATE, Geometry, LOAD_HEIGHT, Point, QUAY_HALF, QUAY_LANE, TIER, TRANSFER_LANES,
+    WAREHOUSE_DOORS, WATERSIDE,
 };
-use crate::layout::{Slot, TerminalLayout};
+use crate::journey::{Cargo, GOODS, Origin, PORTS, Record, STAGES, Stage, Trade};
+use crate::layout::{BlockKind, Slot, TerminalLayout};
 use crate::rng::Rng;
 use crate::stacks::Stacks;
+use crate::warehouse::Warehouse;
 use crate::yard::Yard;
+
+use landside::{CustomsJob, RailJob, TruckJob};
 
 const HOUR: f64 = 3600.0;
 /// Metres per second.
 const GANTRY_SPEED: f64 = 3.0;
 const QUAY_GANTRY_SPEED: f64 = 0.8;
 const TROLLEY_SPEED: f64 = 2.0;
-const HOIST_SPEED: f64 = 1.0;
-const VEHICLE_SPEED: f64 = 5.0;
-const SHIP_SPEED: f64 = 2.0;
+const QUAY_TROLLEY_SPEED: f64 = 2.8;
+const HOIST_SPEED: f64 = 1.4;
+const VEHICLE_SPEED: f64 = 6.0;
+const SHIP_SPEED: f64 = 3.5;
+/// Tugs push a ship sideways to the quay.
+const TUG_SPEED: f64 = 0.7;
+/// Shortest time between two jobs of a quay crane.
+const CRANE_CYCLE: f64 = 180.0;
 /// Seconds to lock or release a container.
 const LOCK: f64 = 8.0;
 /// Positions per block and size that stay free for extra moves.
 const RESERVE: u32 = 20;
-const VEHICLES: usize = 14;
-const BERTHS: usize = 2;
-const SHIP_BAYS: usize = 8;
-const SHIP_ROWS: usize = 9;
-const SHIP_TIERS: usize = 3;
-const SHIP_NAMES: [&str; 8] = [
-    "KW Alster",
-    "KW Bille",
-    "KW Este",
-    "KW Oste",
-    "KW Stör",
-    "KW Wümme",
-    "KW Ilmenau",
-    "KW Pinnau",
-];
+const VEHICLES: usize = 44;
+const TRACTORS: usize = 26;
+/// Ships pass each other in this channel, far enough from the ships at the quay.
+const CHANNEL: f64 = -175.0;
+const SEA: f64 = 1500.0;
+/// Spreaders of the quay cranes are lifted to this height, above the highest cargo.
+const QUAY_CRANE_HEIGHT: f64 = 34.0;
 /// Angles around the vertical axis. A container in the yard has the heading `INLAND`.
 const INLAND: f64 = 0.0;
 const ALONG: f64 = std::f64::consts::FRAC_PI_2;
-/// Vehicles leave the picture at this distance.
-const FAR: f64 = 330.0;
-
 /// Time in seconds, position in metres and heading in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Key {
@@ -89,6 +90,12 @@ pub enum MoveKind {
     Pickup,
     /// Within a block, to reach a container below.
     Rehandle,
+    /// To the X-ray tunnel or the inspection hall and back.
+    Customs,
+    /// Between yard and train.
+    Rail,
+    /// To the warehouse, and empty from there to the depot.
+    Warehouse,
 }
 
 /// Where a container is while it does not move.
@@ -102,6 +109,16 @@ pub enum Place {
     Ship {
         ship: usize,
         at: Point,
+    },
+    /// Position relative to the middle of the train.
+    Train {
+        train: usize,
+        at: Point,
+    },
+    /// On a vehicle that waits at customs or at the warehouse.
+    Area {
+        at: Point,
+        heading: f64,
     },
     /// Outside the terminal, on truck number `truck`.
     Truck {
@@ -133,10 +150,22 @@ impl Move {
 #[serde(rename_all = "camelCase")]
 pub struct Ship {
     pub name: String,
+    pub kind: ShipType,
     pub arrives: f64,
     pub berthed: f64,
     /// Missing if the ship is still at the quay at the end of the simulation.
     pub departs: Option<f64>,
+    pub keys: Vec<Key>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Train {
+    pub number: String,
+    pub arrives: f64,
+    pub halts: f64,
+    pub departs: Option<f64>,
+    /// Path of the middle of the train.
     pub keys: Vec<Key>,
 }
 
@@ -161,6 +190,13 @@ pub struct Day {
     pub duration: f64,
     pub arrivals: Vec<Arrival>,
     pub ships: Vec<Ship>,
+    pub ship_classes: Vec<ShipClass>,
+    pub trains: Vec<Train>,
+    /// Papers and steps of every container.
+    pub cargo: Vec<Cargo>,
+    /// Names of the steps, `cargo` refers to them by index.
+    pub stages: [Stage; STAGES.len()],
+    pub warehouse: Warehouse,
     /// Ordered by start time.
     pub moves: Vec<Move>,
     /// Path of the spreader. The crane frame follows it along its rails.
@@ -168,6 +204,9 @@ pub struct Day {
     pub block_cranes: Vec<Vec<Key>>,
     pub vehicles: Vec<Vec<Key>>,
     pub trucks: Vec<Vec<Key>>,
+    /// Tractors inside the terminal, for customs, railway and warehouse.
+    pub tractors: Vec<Vec<Key>>,
+    pub rail_cranes: Vec<Vec<Key>>,
 }
 
 /// Something that starts the next job: a quay crane or an arriving truck.
@@ -176,6 +215,12 @@ enum Source {
     Crane { ship: usize, side: usize },
     Truck { index: usize },
     NextShip { berth: usize },
+    Customs { container: usize },
+    CustomsDone { index: usize },
+    Door { door: usize },
+    Unpacked { index: usize, door: usize },
+    Train { track: usize },
+    Rail { train: usize, side: usize },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -184,22 +229,23 @@ enum QuayJob {
     Load { container: usize, cell: Point },
 }
 
-#[derive(Debug, Clone, Copy)]
-enum TruckJob {
-    Bring(usize),
-    Fetch(usize),
-}
-
 struct Crane {
     keys: Vec<Key>,
     /// The load is lifted to this height before the crane drives.
     travel: f64,
     gantry_on_x: bool,
     gantry_speed: f64,
+    trolley_speed: f64,
 }
 
 impl Crane {
-    fn new(at: Point, travel: f64, gantry_on_x: bool, gantry_speed: f64) -> Self {
+    fn new(
+        at: Point,
+        travel: f64,
+        gantry_on_x: bool,
+        gantry_speed: f64,
+        trolley_speed: f64,
+    ) -> Self {
         let keys = vec![Key {
             t: 0.0,
             at,
@@ -210,6 +256,7 @@ impl Crane {
             travel,
             gantry_on_x,
             gantry_speed,
+            trolley_speed,
         }
     }
 
@@ -224,7 +271,7 @@ impl Crane {
     fn drive_time(&self, from: Point, to: Point) -> f64 {
         let (dx, dz) = ((to.x - from.x).abs(), (to.z - from.z).abs());
         let (gantry, trolley) = if self.gantry_on_x { (dx, dz) } else { (dz, dx) };
-        (gantry / self.gantry_speed).max(trolley / TROLLEY_SPEED)
+        (gantry / self.gantry_speed).max(trolley / self.trolley_speed)
     }
 
     /// Lift, drive and lower. Returns the key frames after the starting point.
@@ -347,7 +394,27 @@ struct Simulator {
     /// Time at which a transfer lane is free, per block, end and lane.
     lanes: Vec<[[f64; TRANSFER_LANES.len()]; 2]>,
     exports: Vec<usize>,
-    crane_jobs: Vec<[Vec<QuayJob>; 2]>,
+    /// Jobs of every crane at a ship.
+    crane_jobs: Vec<Vec<Vec<QuayJob>>>,
+    berths: Vec<usize>,
+    cranes_done: Vec<usize>,
+    /// Containers that leave with a ship.
+    ship_loads: Vec<Vec<usize>>,
+    /// Time at which the channel in front of the quay is free.
+    channel: f64,
+    records: Vec<Record>,
+    gate_in: [f64; 3],
+    scanner: f64,
+    customs_bays: [f64; 8],
+    customs_jobs: Vec<CustomsJob>,
+    /// Tractors that wait with a container.
+    busy_tractors: Vec<bool>,
+    /// Containers for the warehouse and for trains.
+    unpack: Vec<usize>,
+    rail_exits: Vec<usize>,
+    rail_cranes: Vec<Crane>,
+    rail_jobs: Vec<[Vec<RailJob>; 2]>,
+    train_loads: Vec<Vec<usize>>,
     truck_jobs: Vec<TruckJob>,
     queue: BinaryHeap<Reverse<(u64, Source)>>,
 }
@@ -358,9 +425,19 @@ const LAND_END: usize = 1;
 /// Simulates `hours` hours, starting with the given yard. The same input gives the same day.
 pub fn simulate(yard: &Yard, seed: u64, hours: u16) -> Day {
     let mut simulator = Simulator::new(yard, seed, f64::from(hours) * HOUR);
+    for (index, container) in yard.containers().iter().enumerate() {
+        simulator.past(index, container);
+    }
     simulator.plan_trucks(yard.containers());
-    for berth in 0..BERTHS {
-        simulator.schedule(0.0, Source::NextShip { berth });
+    for (berth, info) in BERTHS.iter().enumerate() {
+        simulator.schedule(info.first, Source::NextShip { berth });
+    }
+    for track in 0..2 {
+        simulator.schedule(0.0, Source::Train { track });
+    }
+    simulator.schedule(1.5 * HOUR, Source::Train { track: 2 });
+    for door in 0..WAREHOUSE_DOORS.len() {
+        simulator.schedule(60.0 + door as f64 * 700.0, Source::Door { door });
     }
     simulator.run();
     simulator.finish()
@@ -383,15 +460,29 @@ impl Simulator {
             .collect();
         exports.sort_by_key(|&i| Reverse((yard.containers()[i].departs_in_hours, i)));
 
-        let quay_cranes = (0..usize::from(layout.quay_cranes))
-            .map(|i| {
-                let x = -geometry.width * ((i as f64 + 0.5) / f64::from(layout.quay_cranes) - 0.5);
-                let at = Point {
-                    x,
-                    y: 30.0,
-                    z: QUAY_LANE,
-                };
-                Crane::new(at, 30.0, true, QUAY_GANTRY_SPEED)
+        // Every crane belongs to one part of its berth.
+        let quay_cranes = BERTHS
+            .iter()
+            .flat_map(|berth| {
+                let class = berth.class();
+                class
+                    .crane_bays
+                    .iter()
+                    .map(|bays| {
+                        let at = Point {
+                            x: berth.x + class.bays[bays.start],
+                            y: QUAY_CRANE_HEIGHT,
+                            z: QUAY_LANE,
+                        };
+                        Crane::new(
+                            at,
+                            QUAY_CRANE_HEIGHT,
+                            true,
+                            QUAY_GANTRY_SPEED,
+                            QUAY_TROLLEY_SPEED,
+                        )
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         let block_cranes = layout
@@ -403,12 +494,18 @@ impl Simulator {
                 let travel = f64::from(block.tiers) * TIER + 1.5;
                 let share = 0.2 + 0.6 * (i as f64 * 0.37).fract();
                 let z = geometry.yard_start + (geometry.yard_end - geometry.yard_start) * share;
-                Crane::new(Point { x, y: travel, z }, travel, false, GANTRY_SPEED)
+                Crane::new(
+                    Point { x, y: travel, z },
+                    travel,
+                    false,
+                    GANTRY_SPEED,
+                    TROLLEY_SPEED,
+                )
             })
             .collect();
         let vehicles = (0..VEHICLES)
             .map(|i| {
-                let x = geometry.width * (0.5 - (i as f64 + 0.5) / VEHICLES as f64);
+                let x = QUAY_HALF * 0.9 * (1.0 - 2.0 * (i as f64 + 0.5) / VEHICLES as f64);
                 vec![Key {
                     t: 0.0,
                     at: Point {
@@ -420,12 +517,56 @@ impl Simulator {
                 }]
             })
             .collect();
+        let mut rng = Rng::new(seed ^ 0x5EA5_1DE0);
+        let records: Vec<Record> = yard
+            .containers()
+            .iter()
+            .map(|c| yard_record(&mut rng, c))
+            .collect();
+        let of = |departure| -> Vec<usize> {
+            let mut list: Vec<usize> = (0..records.len())
+                .filter(|&i| records[i].trade == Trade::Import && records[i].departure == departure)
+                .collect();
+            list.sort_by_key(|&i| (yard.containers()[i].departs_in_hours, i));
+            list
+        };
+        let (rail_exits, unpack) = (of(Departure::Rail), of(Departure::Warehouse));
+        let warehouse = Warehouse::new(&mut rng, GOODS, PORTS, duration);
+        // Tractors wait at the edge of the parking area next to the gate.
+        let tractors = (0..TRACTORS)
+            .map(|i| {
+                vec![Key {
+                    t: 0.0,
+                    at: Point {
+                        x: GATE + 60.0 + i as f64 * 5.0,
+                        y: 0.0,
+                        z: geometry.landside - 20.0,
+                    },
+                    heading: INLAND,
+                }]
+            })
+            .collect();
         Self {
+            records,
+            berths: Vec::new(),
+            cranes_done: Vec::new(),
+            ship_loads: Vec::new(),
+            channel: 0.0,
+            gate_in: [0.0; 3],
+            scanner: 0.0,
+            customs_bays: [0.0; 8],
+            customs_jobs: Vec::new(),
+            busy_tractors: vec![false; TRACTORS],
+            unpack,
+            rail_exits,
+            rail_cranes: Self::new_rail_cranes(geometry.road),
+            rail_jobs: Vec::new(),
+            train_loads: Vec::new(),
             lanes: vec![[[0.0; TRANSFER_LANES.len()]; 2]; layout.blocks.len()],
             slots: yard.containers().iter().map(|c| Some(c.slot)).collect(),
             sizes: yard.containers().iter().map(|c| c.size).collect(),
             kinds: yard.containers().iter().map(|c| c.kind).collect(),
-            rng: Rng::new(seed ^ 0x5EA5_1DE0),
+            rng,
             layout,
             geometry,
             duration,
@@ -434,11 +575,20 @@ impl Simulator {
                 duration,
                 arrivals: Vec::new(),
                 ships: Vec::new(),
+                ship_classes: [ShipType::Megamax, ShipType::Panamax, ShipType::Feeder]
+                    .map(ShipType::class)
+                    .into(),
+                trains: Vec::new(),
+                cargo: Vec::new(),
+                stages: STAGES,
+                warehouse,
                 moves: Vec::new(),
                 quay_cranes: Vec::new(),
                 block_cranes: Vec::new(),
                 vehicles,
                 trucks: Vec::new(),
+                tractors,
+                rail_cranes: Vec::new(),
             },
             quay_cranes,
             block_cranes,
@@ -465,6 +615,15 @@ impl Simulator {
                 Source::NextShip { berth } => self.dock_ship(berth, now),
                 Source::Crane { ship, side } => self.quay_job(ship, side, now),
                 Source::Truck { index } => self.truck_job(index, now),
+                Source::Customs { container } => self.customs_job(container, now),
+                Source::CustomsDone { index } => self.customs_done(index, now),
+                Source::Door { door } => self.warehouse_job(door, now),
+                Source::Unpacked { index, door } => self.unpacked(index, door, now),
+                Source::Train { track } => {
+                    self.train_loads.push(Vec::new());
+                    self.train(track, now);
+                }
+                Source::Rail { train, side } => self.rail_job(train, side, now),
             }
         }
     }
@@ -472,6 +631,8 @@ impl Simulator {
     fn finish(mut self) -> Day {
         self.day.quay_cranes = self.quay_cranes.into_iter().map(|c| c.keys).collect();
         self.day.block_cranes = self.block_cranes.into_iter().map(|c| c.keys).collect();
+        self.day.rail_cranes = self.rail_cranes.into_iter().map(|c| c.keys).collect();
+        self.day.cargo = self.records.into_iter().map(Record::finish).collect();
         self.day
             .moves
             .sort_by(|a, b| a.start().total_cmp(&b.start()));
@@ -482,17 +643,30 @@ impl Simulator {
         f64::from(self.rng.range(low, high))
     }
 
-    fn arrival(&mut self, departure: Departure, from: Place) -> usize {
-        let size = if self.rng.percent(60) {
-            ContainerSize::Forty
-        } else {
-            ContainerSize::Twenty
-        };
-        let kind = if self.rng.percent(12) {
+    fn arrival(&mut self, departure: Departure, origin: Origin, from: Place) -> usize {
+        let size = self.random_size(70);
+        let kind = if self.rng.percent(10) {
             ContainerKind::Empty
         } else {
             ContainerKind::Standard
         };
+        let trade = match (kind, departure, origin) {
+            (ContainerKind::Empty, ..) => Trade::Empty,
+            (_, Departure::Ship, Origin::Ship) => Trade::Transshipment,
+            (_, Departure::Ship, _) => Trade::Export,
+            _ => Trade::Import,
+        };
+        // Empty containers are not unpacked and do not take a train.
+        let departure = match (trade, departure) {
+            (Trade::Empty, Departure::Rail | Departure::Warehouse) => Departure::Truck,
+            _ => departure,
+        };
+        let (goods, port) = (self.rng.range(0, GOODS - 1), self.rng.range(0, PORTS - 1));
+        self.records
+            .push(Record::new(trade, origin, departure, goods, port));
+        let filed = -self.seconds(6 * 3600, 60 * 3600);
+        let index = self.records.len() - 1;
+        self.records[index].mark(Stage::ExportFiled, filed);
         let serial = 500_000 + self.day.arrivals.len() as u32;
         let id = ContainerId::new("KWHU", serial).expect("demo prefix and serial are valid");
         self.day.arrivals.push(Arrival {
@@ -518,92 +692,107 @@ impl Simulator {
 
     fn dock_ship(&mut self, berth: usize, now: f64) {
         let ship = self.day.ships.len();
-        let x = self.geometry.berth(berth, BERTHS);
-        let first = ship < BERTHS;
-        // One ship is already at the quay when the day starts, the next one comes in at once.
-        let arrives = match (first, berth) {
-            (true, 0) => -1800.0,
-            (true, _) => 20.0,
-            _ => now,
+        let place = BERTHS[berth];
+        let class = place.class();
+        let visit = self.berths.iter().filter(|&&b| b == berth).count();
+        let planned = if visit == 0 { place.first } else { now };
+        // Ships that are already there have used the channel before the day began.
+        let arrives = if planned < 0.0 {
+            planned
+        } else {
+            planned.max(self.channel)
         };
-        let key = |t, x, z| Key {
-            t,
-            at: Point { x, y: 0.0, z },
-            heading: ALONG,
-        };
-        let mut keys = vec![key(arrives, x - 620.0, -190.0)];
-        for (px, pz) in [
-            (x - 170.0, -120.0),
-            (x - 25.0, -58.0),
-            (x, BERTH - 12.0),
-            (x, BERTH),
+        let (x, z) = (place.x, class.berth_z());
+        let mut keys = vec![ship_key(arrives, -SEA, CHANNEL)];
+        for (px, pz, speed) in [
+            (x - 140.0, CHANNEL, SHIP_SPEED),
+            (x, CHANNEL, SHIP_SPEED / 3.0),
+            (x, z - 8.0, TUG_SPEED),
+            (x, z, TUG_SPEED / 3.0),
         ] {
-            let last = keys[keys.len() - 1];
-            let distance = (px - last.at.x).hypot(pz - last.at.z);
-            // Ships slow down on the last metres.
-            let speed = if keys.len() > 2 {
-                SHIP_SPEED / 4.0
-            } else {
-                SHIP_SPEED
-            };
-            keys.push(key(last.t + distance / speed, px, pz));
+            keys.push(sail(keys[keys.len() - 1], px, pz, speed));
         }
         let berthed = keys[keys.len() - 1].t;
+        self.channel = self.channel.max(berthed + 60.0);
+        // Two berths can have ships of the same type.
+        let calls = self.day.ships.iter().filter(|s| s.kind == class.kind);
+        let names = class.kind.names();
+        let name = names[calls.count() % names.len()].into();
         self.day.ships.push(Ship {
-            name: SHIP_NAMES[ship % SHIP_NAMES.len()].into(),
+            name,
+            kind: class.kind,
             arrives,
             berthed,
             departs: None,
             keys,
         });
-        let jobs = self.load_plan(ship);
+        self.berths.push(berth);
+        self.cranes_done.push(0);
+        self.ship_loads.push(Vec::new());
+        let jobs = self.load_plan(ship, &class);
+        let cranes = jobs.len();
         self.crane_jobs.push(jobs);
-        for side in 0..2 {
+        for side in 0..cranes {
             self.schedule(berthed + 60.0, Source::Crane { ship, side });
         }
     }
 
-    /// Creates the cargo and splits the work: each of the two cranes handles half of the ship.
-    /// It empties a bay from top to bottom and then loads it from bottom to top.
-    fn load_plan(&mut self, ship: usize) -> [Vec<QuayJob>; 2] {
-        let mut jobs = [Vec::new(), Vec::new()];
-        let mut exports = self.exports.len().min(self.rng.range(14, 20) as usize);
-        for bay in 0..SHIP_BAYS {
-            let side = bay / (SHIP_BAYS / 2);
+    /// Creates the cargo and splits the work: every crane has its own bays. It empties a bay
+    /// from top to bottom and then loads it from bottom to top.
+    fn load_plan(&mut self, ship: usize, class: &ShipClass) -> Vec<Vec<QuayJob>> {
+        let (arrives, berthed) = (self.day.ships[ship].arrives, self.day.ships[ship].berthed);
+        let mut jobs = vec![Vec::new(); class.crane_bays.len()];
+        let mut bays_left: usize = class.crane_bays.iter().map(|r| r.len()).sum();
+        let mut exports = self.exports.len().min(class.exports as usize);
+        for bay in 0..class.bays.len() {
+            let side = class.crane_bays.iter().position(|r| r.contains(&bay));
+            let limit = class.tiers as u32;
+            // The lower layers stay on board for the next port.
+            let fixed = self.rng.range(1, limit - 2) as usize;
             let mut free = Vec::new();
             let mut unload = Vec::new();
-            for tier in 0..SHIP_TIERS {
-                for row in 0..SHIP_ROWS {
-                    let cell = ship_cell(bay, row, tier);
+            for tier in 0..class.tiers.min(fixed + 2) {
+                for row in 0..class.rows {
+                    let cell = class.cell(bay, row, tier);
                     let supported = tier == 0 || !free.contains(&(tier - 1, row));
-                    let filled = tier == 0
-                        || (supported && self.rng.percent(if tier == 1 { 38 } else { 30 }));
+                    let filled = tier < fixed || (supported && self.rng.percent(48));
                     if !filled {
                         free.push((tier, row));
                         continue;
                     }
-                    let departure = if self.rng.percent(85) {
-                        Departure::Truck
-                    } else {
-                        Departure::Ship
+                    let place = Place::Ship { ship, at: cell };
+                    let stays = tier < fixed || side.is_none();
+                    let departure = match self.rng.range(1, 100) {
+                        1..=60 => Departure::Truck,
+                        61..=80 => Departure::Rail,
+                        81..=86 => Departure::Warehouse,
+                        _ => Departure::Ship,
                     };
-                    let container = self.arrival(departure, Place::Ship { ship, at: cell });
-                    // The lowest layer stays on board for the next port.
-                    if tier > 0 {
+                    let container = self.arrival(departure, Origin::Ship, place);
+                    let days = f64::from(self.rng.range(12, 34));
+                    self.records[container].mark(Stage::Announced, arrives - days * 24.0 * HOUR);
+                    if stays {
+                        self.records[container].trade = Trade::Through;
+                        self.ship_loads[ship].push(container);
+                        self.records[container].mark(Stage::StaysOnBoard, berthed);
+                    } else {
                         unload.push((tier, row, QuayJob::Unload { container, cell }));
                     }
                 }
             }
+            let Some(side) = side else { continue };
             unload.sort_by_key(|&(tier, row, _)| (Reverse(tier), row));
             free.extend(unload.iter().map(|&(tier, row, _)| (tier, row)));
             free.sort_unstable();
             jobs[side].extend(unload.into_iter().map(|(_, _, job)| job));
-            let share = exports.div_ceil(SHIP_BAYS - bay).min(free.len());
+            let share = exports.div_ceil(bays_left).min(free.len());
+            bays_left -= 1;
             for &(tier, row) in free.iter().take(share) {
                 let Some(container) = self.exports.pop() else {
                     break;
                 };
-                let cell = ship_cell(bay, row, tier);
+                let cell = class.cell(bay, row, tier);
+                self.records[container].mark(Stage::Planned, arrives - 1800.0);
                 jobs[side].push(QuayJob::Load { container, cell });
                 exports -= 1;
             }
@@ -619,8 +808,7 @@ impl Simulator {
             self.crane_done(ship, side, now);
             return;
         };
-        let berth = self.berth_of(ship);
-        let crane = berth * 2 + side;
+        let crane = fleet::first_crane(self.berths[ship]) + side;
         match job {
             QuayJob::Unload { container, cell } => self.unload(ship, crane, container, cell),
             QuayJob::Load { container, cell } => self.load(ship, crane, container, cell, now),
@@ -630,21 +818,14 @@ impl Simulator {
             Some(QuayJob::Load { .. }) => 240.0,
             _ => 0.0,
         };
-        let next = (self.quay_cranes[crane].free() - lead).max(now + 30.0);
+        let next = (self.quay_cranes[crane].free() - lead).max(now + CRANE_CYCLE);
         self.schedule(next, Source::Crane { ship, side });
     }
 
-    fn berth_of(&self, ship: usize) -> usize {
-        let keys = &self.day.ships[ship].keys;
-        let x = keys[4].at.x;
-        (0..BERTHS)
-            .find(|&berth| (self.geometry.berth(berth, BERTHS) - x).abs() < 1.0)
-            .unwrap_or(0)
-    }
-
     fn crane_done(&mut self, ship: usize, side: usize, now: f64) {
-        let berth = self.berth_of(ship);
-        let crane = &mut self.quay_cranes[berth * 2 + side];
+        let berth = self.berths[ship];
+        let first = fleet::first_crane(berth);
+        let crane = &mut self.quay_cranes[first + side];
         // Lift the spreader out of the way, so the ship can leave.
         let clear = Point {
             y: crane.travel,
@@ -653,49 +834,42 @@ impl Simulator {
         };
         let at = crane.reach(clear, now);
         crane.approach(clear, at);
-        let other = &self.quay_cranes[berth * 2 + 1 - side];
-        let both_done = self.crane_jobs[ship].iter().all(Vec::is_empty)
-            && other.position().y >= other.travel
-            && self.quay_cranes[berth * 2 + side].position().y >= 30.0;
-        if !both_done || self.day.ships[ship].departs.is_some() {
+        self.cranes_done[ship] += 1;
+        if self.cranes_done[ship] < self.crane_jobs[ship].len() {
             return;
         }
-        let departs = at.max(self.quay_cranes[berth * 2 + 1 - side].free()) + 120.0;
+        let cranes = &self.quay_cranes[first..first + self.crane_jobs[ship].len()];
+        let ready = cranes.iter().map(Crane::free).fold(at, f64::max);
+        // All containers and papers are on board, then the channel has to be free.
+        let departs = (ready + 300.0).max(self.channel);
+        for container in std::mem::take(&mut self.ship_loads[ship]) {
+            self.records[container].mark(Stage::Sailed, departs);
+        }
         let info = &mut self.day.ships[ship];
         info.departs = Some(departs);
         let last = info.keys[info.keys.len() - 1];
         info.keys.push(Key { t: departs, ..last });
-        for (dx, z) in [
-            (0.0, BERTH - 12.0),
-            (25.0, -58.0),
-            (170.0, -120.0),
-            (620.0, -190.0),
+        for (x, z, speed) in [
+            (last.at.x, last.at.z - 8.0, TUG_SPEED / 3.0),
+            (last.at.x, CHANNEL, TUG_SPEED),
+            (last.at.x + 120.0, CHANNEL, SHIP_SPEED / 3.0),
+            (SEA, CHANNEL, SHIP_SPEED),
         ] {
             let before = info.keys[info.keys.len() - 1];
-            let x = last.at.x + dx;
-            let distance = (x - before.at.x).hypot(z - before.at.z);
-            let speed = if z > -60.0 {
-                SHIP_SPEED / 4.0
-            } else {
-                SHIP_SPEED
-            };
-            info.keys.push(Key {
-                t: before.t + distance / speed,
-                at: Point { x, y: 0.0, z },
-                heading: ALONG,
-            });
+            info.keys.push(sail(before, x, z, speed));
         }
-        let pause = self.seconds(1800, 5400);
+        self.channel = info.keys[info.keys.len() - 1].t;
+        let pause = self.seconds(3600, 9000);
         self.schedule(departs + pause, Source::NextShip { berth });
     }
 
     /// Ship, quay crane, vehicle, block crane, yard.
     fn unload(&mut self, ship: usize, crane: usize, container: usize, cell: Point) {
-        let berth_x = self.day.ships[ship].keys[4].at.x;
+        let berth = self.day.ships[ship].keys[4].at;
         let at_ship = Point {
-            x: berth_x + cell.x,
+            x: berth.x + cell.x,
             y: cell.y,
-            z: BERTH + cell.z,
+            z: berth.z + cell.z,
         };
         let pick = self.quay_cranes[crane].reach(at_ship, self.day.ships[ship].berthed);
         self.quay_cranes[crane].approach(at_ship, pick);
@@ -709,8 +883,10 @@ impl Simulator {
         let waiting = self.vehicle_to_quay(vehicle, under_crane.x, pick + 20.0);
         let mut keys = self.quay_cranes[crane].carry(under_crane, ALONG, waiting);
         let leave = self.quay_cranes[crane].free();
+        self.records[container].mark(Stage::Discharged, leave);
+        self.records[container].mark(Stage::Checked, leave);
 
-        let (block, lane) = self.choose_block(WATER_END, container);
+        let (block, lane) = self.choose_block(WATER_END, container, under_crane.x);
         let ride = self.vehicle_to_block(vehicle, block, lane, leave);
         keys.extend(as_load(&ride));
         let (lifted, place) = self.store(container, block, lane, WATER_END, &mut keys);
@@ -734,8 +910,8 @@ impl Simulator {
         let loaded = self.block_cranes[block].free();
         self.lanes[block][WATER_END][lane] = loaded + 5.0;
 
-        let berth_x = self.day.ships[ship].keys[4].at.x;
-        let x = berth_x + cell.x;
+        let berth = self.day.ships[ship].keys[4].at;
+        let x = berth.x + cell.x;
         self.extend_vehicle(vehicle, loaded);
         let ride = self.vehicle_to_quay_from(vehicle, x);
         keys.extend(as_load(&ride));
@@ -750,11 +926,13 @@ impl Simulator {
         let target = Point {
             x,
             y: cell.y,
-            z: BERTH + cell.z,
+            z: berth.z + cell.z,
         };
         let path = self.quay_cranes[crane].carry(target, ALONG, 0.0);
         self.extend_vehicle(vehicle, path[0].t + 5.0);
         keys.extend(path);
+        self.records[container].mark(Stage::Loaded, keys[keys.len() - 1].t);
+        self.ship_loads[ship].push(container);
         let to = Place::Ship { ship, at: cell };
         self.push_move(MoveKind::Export, container, Place::Yard { slot }, to, keys);
     }
@@ -865,15 +1043,33 @@ impl Simulator {
             .unwrap_or(0)
     }
 
-    /// The block whose crane is free first, as long as it has space.
-    fn choose_block(&mut self, end: usize, container: usize) -> (usize, usize) {
+    /// The depot, as long as it has space.
+    fn depot(&self, container: usize) -> Option<usize> {
         let size = self.sizes[container];
+        self.layout
+            .blocks
+            .iter()
+            .position(|b| b.kind == BlockKind::Depot)
+            .filter(|&block| self.stacks.space(block as u16, size, &self.sizes) > RESERVE)
+    }
+
+    /// The block whose crane is free first, as long as it has space. Empty containers go to
+    /// the depot.
+    fn choose_block(&mut self, end: usize, container: usize, x: f64) -> (usize, usize) {
+        let size = self.sizes[container];
+        if self.records[container].trade == Trade::Empty
+            && let Some(depot) = self.depot(container)
+        {
+            return (depot, self.free_lane(depot, end));
+        }
         let score = |block: usize| {
             let full = self.stacks.fill(block as u16);
+            let way = (self.geometry.block_centers[block] - x).abs();
             // A half-full block is as good as a crane that is free half an hour earlier.
-            self.block_cranes[block].free() + full * 3600.0
+            self.block_cranes[block].free() + full * 3600.0 + way
         };
         let block = (0..self.layout.blocks.len())
+            .filter(|&block| self.layout.blocks[block].kind == BlockKind::Storage)
             .filter(|&block| self.stacks.space(block as u16, size, &self.sizes) > RESERVE)
             .min_by(|&a, &b| score(a).total_cmp(&score(b)))
             .unwrap_or(0);
@@ -932,6 +1128,9 @@ impl Simulator {
         keys.extend(path);
         self.stacks.push(container, slot, size);
         self.slots[container] = Some(slot);
+        if self.records[container].time(Stage::Stored).is_none() {
+            self.start_papers(container, keys[keys.len() - 1].t);
+        }
         (lifted, Place::Yard { slot })
     }
 
@@ -1010,120 +1209,36 @@ impl Simulator {
             keys,
         });
     }
+}
 
-    // --- Trucks ---------------------------------------------------------------------------
+/// Invents where a container of the yard comes from.
+fn yard_record(rng: &mut Rng, container: &Container) -> Record {
+    let trade = match (container.kind, container.departure) {
+        (ContainerKind::Empty, _) => Trade::Empty,
+        (_, Departure::Ship) if rng.percent(40) => Trade::Transshipment,
+        (_, Departure::Ship) => Trade::Export,
+        _ => Trade::Import,
+    };
+    let origin = match trade {
+        Trade::Import | Trade::Transshipment | Trade::Through => Origin::Ship,
+        Trade::Export if rng.percent(35) => Origin::Rail,
+        Trade::Export | Trade::Empty => Origin::Truck,
+    };
+    let (goods, port) = (rng.range(0, GOODS - 1), rng.range(0, PORTS - 1));
+    Record::new(trade, origin, container.departure, goods, port)
+}
 
-    fn plan_trucks(&mut self, yard: &[Container]) {
-        for (index, container) in yard.iter().enumerate() {
-            let hour = f64::from(container.departs_in_hours) * HOUR;
-            if container.departure == Departure::Truck && hour <= self.duration + HOUR {
-                let t = hour - self.seconds(0, 3599);
-                self.add_truck(TruckJob::Fetch(index), t);
-            }
-        }
-        let deliveries = (self.duration / HOUR * 11.0) as u32;
-        for _ in 0..deliveries {
-            let truck = self.truck_jobs.len();
-            let container = self.arrival(Departure::Ship, Place::Truck { truck });
-            let t = self.seconds(30, self.duration as u32);
-            self.add_truck(TruckJob::Bring(container), t);
-        }
+fn ship_key(t: f64, x: f64, z: f64) -> Key {
+    Key {
+        t,
+        at: Point { x, y: 0.0, z },
+        heading: ALONG,
     }
+}
 
-    fn add_truck(&mut self, job: TruckJob, t: f64) {
-        let index = self.truck_jobs.len();
-        self.truck_jobs.push(job);
-        self.day.trucks.push(Vec::new());
-        self.schedule(t, Source::Truck { index });
-    }
-
-    /// Path from the road to a transfer lane. The truck backs in, so its cab points to the road.
-    fn truck_in(&self, block: usize, lane: usize, start: f64) -> Vec<Key> {
-        let x = self.transfer_point(block, lane, LAND_END).x;
-        let road = self.geometry.road;
-        let first = Key {
-            t: start,
-            at: Point {
-                x: FAR,
-                y: 0.0,
-                z: road,
-            },
-            heading: -ALONG,
-        };
-        let mut keys = vec![first];
-        keys.extend(drive(
-            first,
-            &[
-                (x - 6.0, road, -ALONG),
-                (x, road - 9.0, INLAND),
-                (x, self.geometry.landside, INLAND),
-            ],
-        ));
-        keys
-    }
-
-    fn truck_out(&self, from: Key) -> Vec<Key> {
-        let road = self.geometry.road + 7.0;
-        drive(
-            from,
-            &[
-                (from.at.x, road - 13.0, INLAND),
-                (from.at.x - 10.0, road, -ALONG),
-                (-FAR, road, -ALONG),
-            ],
-        )
-    }
-
-    fn truck_job(&mut self, index: usize, now: f64) {
-        let job = self.truck_jobs[index];
-        let (block, lane) = match job {
-            TruckJob::Bring(container) => self.choose_block(LAND_END, container),
-            TruckJob::Fetch(container) => {
-                let Some(slot) = self.slots[container] else {
-                    return;
-                };
-                let block = usize::from(slot.block);
-                (block, self.free_lane(block, LAND_END))
-            }
-        };
-        // A truck enters when its lane will be free on arrival.
-        let trip = self.truck_in(block, lane, 0.0)[3].t;
-        let enter = now.max(self.lanes[block][LAND_END][lane] - trip);
-        let mut track = self.truck_in(block, lane, enter);
-        let docked = track[3];
-        match job {
-            TruckJob::Bring(container) => {
-                let mut keys: Vec<Key> = as_load(&track).collect();
-                let (lifted, place) = self.store(container, block, lane, LAND_END, &mut keys);
-                track.push(Key {
-                    t: lifted,
-                    ..docked
-                });
-                let from = Place::Truck { truck: index };
-                self.push_move(MoveKind::Delivery, container, from, place, keys);
-            }
-            TruckJob::Fetch(container) => {
-                let slot = self.slots[container].expect("checked above");
-                self.clear_above(slot, now);
-                let mut keys = self.retrieve(container, slot, lane, LAND_END, now, docked.t);
-                let loaded = self.block_cranes[block].free().max(docked.t);
-                let leave = Key {
-                    t: loaded,
-                    ..docked
-                };
-                track.push(leave);
-                let out = self.truck_out(leave);
-                keys.extend(as_load(&[leave]));
-                keys.extend(as_load(&out));
-                let to = Place::Truck { truck: index };
-                self.push_move(MoveKind::Pickup, container, Place::Yard { slot }, to, keys);
-            }
-        }
-        let leave = track[track.len() - 1];
-        self.lanes[block][LAND_END][lane] = leave.t + 8.0;
-        track.extend(self.truck_out(leave));
-        self.day.trucks[index] = track;
-    }
+fn sail(from: Key, x: f64, z: f64, speed: f64) -> Key {
+    let way = (x - from.at.x).hypot(z - from.at.z);
+    ship_key(from.t + way / speed, x, z)
 }
 
 /// A vehicle at a block first drives straight out of its lane.
@@ -1146,13 +1261,4 @@ fn quay_stops(from: Key, x: f64) -> Vec<(f64, f64, f64)> {
         (x, QUAY_LANE, ALONG),
     ]);
     stops
-}
-
-/// Position of a container on a ship, relative to its centre.
-fn ship_cell(bay: usize, row: usize, tier: usize) -> Point {
-    Point {
-        x: (3.5 - bay as f64) * 12.9 + 7.0,
-        y: DECK + tier as f64 * TIER,
-        z: (row as f64 - (SHIP_ROWS as f64 - 1.0) / 2.0) * 2.6,
-    }
 }

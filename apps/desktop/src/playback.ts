@@ -62,6 +62,7 @@ export interface Summary {
   finished: boolean;
   ships: { index: number; status: ShipStatus }[];
   trucks: number;
+  trains: number[];
   jobs: { move: number; group: JobGroup }[];
   extraMoves: number;
   yard: YardState;
@@ -158,6 +159,11 @@ export class Playback {
     if (place.type === 'yard' && info) {
       return { ...slotPoint(this.demo.start, place.slot, baysOf(info)), heading: 0 };
     }
+    if (place.type === 'area') return { ...place.at, heading: place.heading };
+    if (place.type === 'train') {
+      const train = this.trainPose(place.train);
+      return train && { ...train, x: train.x + place.at.x, y: place.at.y };
+    }
     if (place.type !== 'ship') return null;
     const ship = this.shipPose(place.ship);
     return (
@@ -171,14 +177,24 @@ export class Playback {
   }
 
   shipPose(index: number): Pose | null {
-    const keys = this.demo.day.ships[index]?.keys;
-    if (!keys || !this.isWithin(keys)) return null;
-    return sample(keys, this.time);
+    return this.visitPose(this.demo.day.ships[index]);
+  }
+
+  trainPose(index: number): Pose | null {
+    return this.visitPose(this.demo.day.trains[index]);
+  }
+
+  /** Ships and trains without a departure stay at their last position. */
+  private visitPose(visit: { keys: Key[]; departs: number | null } | undefined): Pose | null {
+    if (!visit || startOf(visit.keys) > this.time) return null;
+    if (visit.departs !== null && this.time >= endOf(visit.keys)) return null;
+    return sample(visit.keys, this.time);
   }
 
   truckPose(index: number): Pose | null {
     const keys = this.demo.day.trucks[index];
-    if (!keys || keys.length === 0 || !this.isWithin(keys)) return null;
+    if (!keys || keys.length === 0) return null;
+    if (startOf(keys) > this.time || this.time >= endOf(keys)) return null;
     return sample(keys, this.time);
   }
 
@@ -204,19 +220,11 @@ export class Playback {
         return status ? [{ index, status }] : [];
       }),
       trucks: trucks.filter((_, index) => this.truckPose(index)).length,
+      trains: this.demo.day.trains.flatMap((_, index) => (this.trainPose(index) ? [index] : [])),
       jobs: this.active.map((move) => ({ move, group: jobGroup(this.move(move).kind) })),
       extraMoves: this.extraMoves,
       yard: this.yard(),
     };
-  }
-
-  private isWithin(keys: Key[]): boolean {
-    // A ship that has no departure yet stays at its last position.
-    return startOf(keys) <= this.time && (this.time < endOf(keys) || this.finishedPathStays(keys));
-  }
-
-  private finishedPathStays(keys: Key[]): boolean {
-    return this.demo.day.ships.some((ship) => ship.keys === keys && ship.departs === null);
   }
 
   private readYard(): YardState {

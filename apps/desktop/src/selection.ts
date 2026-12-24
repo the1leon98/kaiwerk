@@ -56,6 +56,7 @@ export function moveSelection(
 }
 
 function spanOf(playback: Playback, selection: Selection): { slot: Slot; bays: number } | null {
+  if (selection.type === 'lot') return null;
   if (selection.type === 'free') return { slot: selection.slot, bays: 1 };
   const info = playback.containers[selection.index];
   const slot = yardSlot(playback, selection.index);

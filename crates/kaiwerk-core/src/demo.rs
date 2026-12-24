@@ -3,7 +3,8 @@
 use serde::Serialize;
 
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
-use crate::layout::{Block, Slot, TerminalLayout};
+use crate::fleet;
+use crate::layout::{Block, BlockKind, Slot, TerminalLayout};
 use crate::rng::Rng;
 use crate::simulation::{Day, simulate};
 use crate::snapshot::TerminalSnapshot;
@@ -32,19 +33,31 @@ pub fn demo_day(seed: u64, hours: u16) -> Result<DemoDay, YardError> {
 const PREFIXES: [&str; 4] = ["KWDU", "KWEU", "KWFU", "KWGU"];
 
 pub fn demo_layout() -> TerminalLayout {
-    let blocks = ('A'..='H')
+    let mut blocks: Vec<Block> = ('A'..='P')
         .map(|name| Block {
             name: name.to_string(),
+            kind: BlockKind::Storage,
             bays: 32,
             rows: 8,
             tiers: 4,
             reefer_bays: 4,
         })
         .collect();
+    blocks.push(Block {
+        name: "Q".into(),
+        kind: BlockKind::Depot,
+        bays: 32,
+        rows: 8,
+        tiers: 5,
+        reefer_bays: 0,
+    });
     TerminalLayout {
         name: "KAIWERK Demo Terminal".into(),
         blocks,
-        quay_cranes: 4,
+        quay_cranes: fleet::BERTHS
+            .iter()
+            .map(|b| b.class().crane_bays.len() as u16)
+            .sum(),
     }
 }
 
@@ -56,7 +69,7 @@ pub fn demo_yard(seed: u64) -> Result<Yard, YardError> {
 
     for (block_index, block) in (0u16..).zip(&layout.blocks) {
         // Blocks differ in how full they are, as in a real yard.
-        let fill = rng.range(45, 80);
+        let fill = rng.range(42, 72);
         for pair in 0..block.bays / 2 {
             for row in 0..block.rows {
                 let sizes: &[(u16, ContainerSize)] = if rng.percent(60) {
@@ -93,9 +106,10 @@ fn random_container(
 ) -> Container {
     let prefix = PREFIXES[rng.range(0, 3) as usize];
     let id = ContainerId::new(prefix, serial).expect("demo prefixes and serials are valid");
+    let depot = block.kind == BlockKind::Depot;
     let kind = if block.has_power(slot.bay) && rng.percent(70) {
         ContainerKind::Reefer
-    } else if rng.percent(15) {
+    } else if depot || rng.percent(5) {
         ContainerKind::Empty
     } else {
         ContainerKind::Standard
@@ -114,10 +128,11 @@ fn random_container(
         size,
         kind,
         weight_kg,
-        departure: if rng.percent(55) {
-            Departure::Truck
-        } else {
-            Departure::Ship
+        departure: match rng.range(1, 100) {
+            1..=38 => Departure::Truck,
+            39..=50 if kind != ContainerKind::Empty => Departure::Rail,
+            51..=55 if kind == ContainerKind::Standard => Departure::Warehouse,
+            _ => Departure::Ship,
         },
         departs_in_hours: rng.range(1, 120) as u16,
         slot,

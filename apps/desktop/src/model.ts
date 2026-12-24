@@ -9,6 +9,7 @@ export interface Slot {
 
 export interface Block {
   name: string;
+  kind: 'storage' | 'depot';
   bays: number;
   rows: number;
   tiers: number;
@@ -20,7 +21,7 @@ export interface ContainerInfo {
   size: 'twenty' | 'forty';
   kind: 'standard' | 'reefer' | 'empty';
   weightKg: number;
-  departure: 'truck' | 'ship';
+  departure: 'truck' | 'ship' | 'rail' | 'warehouse';
   /** Counted from the start of the day. */
   departsInHours: number;
 }
@@ -36,7 +37,25 @@ export interface Geometry {
   waterside: number;
   landside: number;
   road: number;
-  deck: number;
+  quayHalf: number;
+  /** Trucks stop here at the gate, given as x. */
+  gate: number;
+  lanesIn: number[];
+  lanesOut: number[];
+  scanner: [number, number];
+  scannerLane: number;
+  resultBays: number[];
+  resultZ: number;
+  inspectionDoors: number[];
+  inspectionZ: number;
+  /** Walls as x and z: left, right, front, back. */
+  warehouse: [number, number, number, number];
+  warehouseDoors: number[];
+  warehouseDock: number;
+  railLane: number;
+  tracks: number[];
+  train: number;
+  wagon: number;
 }
 
 export interface Layout {
@@ -64,11 +83,14 @@ export interface Point {
 /** `[time in seconds, x, y, z, heading in radians]` */
 export type Key = [number, number, number, number, number];
 
-export type MoveKind = 'import' | 'export' | 'delivery' | 'pickup' | 'rehandle';
+export type MoveKind =
+  'import' | 'export' | 'delivery' | 'pickup' | 'rehandle' | 'customs' | 'rail' | 'warehouse';
 
 export type Place =
   | { type: 'yard'; slot: Slot }
   | { type: 'ship'; ship: number; at: Point }
+  | { type: 'train'; train: number; at: Point }
+  | { type: 'area'; at: Point; heading: number }
   | { type: 'truck'; truck: number };
 
 export interface Move {
@@ -79,23 +101,128 @@ export interface Move {
   keys: Key[];
 }
 
+export type ShipType = 'megamax' | 'panamax' | 'feeder';
+
+export interface ShipClass {
+  kind: ShipType;
+  length: number;
+  beam: number;
+  deck: number;
+  bays: number[];
+  rows: number;
+  tiers: number;
+}
+
 export interface Ship {
   name: string;
+  kind: ShipType;
   arrives: number;
   berthed: number;
   departs: number | null;
   keys: Key[];
 }
 
+export interface Train {
+  number: string;
+  arrives: number;
+  halts: number;
+  departs: number | null;
+  keys: Key[];
+}
+
+export type Stage =
+  | 'announced'
+  | 'exportfiled'
+  | 'gatein'
+  | 'railin'
+  | 'discharged'
+  | 'weighed'
+  | 'checked'
+  | 'stored'
+  | 'declared'
+  | 'assessed'
+  | 'xray'
+  | 'inspected'
+  | 'cleared'
+  | 'released'
+  | 'exportcleared'
+  | 'transit'
+  | 'planned'
+  | 'loaded'
+  | 'sailed'
+  | 'pickedup'
+  | 'gateout'
+  | 'ontrain'
+  | 'trainleft'
+  | 'unpacked'
+  | 'depot'
+  | 'staysonboard';
+
+/** Papers of a container. A step is `[index in Day.stages, time at which it is done]`. */
+export interface Cargo {
+  trade: 'import' | 'export' | 'transshipment' | 'empty' | 'through';
+  origin: 'ship' | 'truck' | 'rail';
+  check: 'none' | 'xray' | 'inspection';
+  goods: number;
+  port: number;
+  steps: [number, number | null][];
+}
+
+export interface Racks {
+  count: number;
+  first: number;
+  pitch: number;
+  start: number;
+  column: number;
+  columns: number;
+  levels: number;
+  level: number;
+}
+
+/** Goods of one receiver in the warehouse. */
+export interface Lot {
+  goods: number;
+  port: number;
+  pallets: number;
+  container: number | null;
+  /** Hours in the warehouse at the start of the day. */
+  age: number;
+  at: [number, number, number][];
+}
+
+/** A pallet on a forklift from `pick` to `drop`. */
+export interface Carry {
+  lot: number;
+  pallet: number;
+  forklift: number;
+  pick: number;
+  drop: number;
+  out: boolean;
+}
+
+export interface Warehouse {
+  racks: Racks;
+  lots: Lot[];
+  carries: Carry[];
+  forklifts: Key[][];
+}
+
 export interface Day {
   duration: number;
   arrivals: (ContainerInfo & { from: Place })[];
   ships: Ship[];
+  shipClasses: ShipClass[];
+  trains: Train[];
+  cargo: Cargo[];
+  stages: Stage[];
+  warehouse: Warehouse;
   moves: Move[];
   quayCranes: Key[][];
   blockCranes: Key[][];
   vehicles: Key[][];
   trucks: Key[][];
+  tractors: Key[][];
+  railCranes: Key[][];
 }
 
 export interface DemoDay {
@@ -103,10 +230,22 @@ export interface DemoDay {
   day: Day;
 }
 
-export type Selection = { type: 'container'; index: number } | { type: 'free'; slot: Slot };
+export type Selection =
+  | { type: 'container'; index: number }
+  | { type: 'free'; slot: Slot }
+  | { type: 'lot'; lot: number };
 
-/** Jobs are shown in four colours. Both truck directions share one. */
-export type JobGroup = 'import' | 'export' | 'truck' | 'rehandle';
+/** Every kind of job has its own colour. Both truck directions share one. */
+export const JOB_GROUPS = [
+  'import',
+  'export',
+  'truck',
+  'rail',
+  'customs',
+  'warehouse',
+  'rehandle',
+] as const;
+export type JobGroup = (typeof JOB_GROUPS)[number];
 
 export function jobGroup(kind: MoveKind): JobGroup {
   return kind === 'delivery' || kind === 'pickup' ? 'truck' : kind;

@@ -5,15 +5,18 @@
 
 pub mod container;
 pub mod demo;
+pub mod fleet;
 pub mod geometry;
+pub mod journey;
 pub mod layout;
 mod rng;
 pub mod simulation;
 pub mod snapshot;
 mod stacks;
+pub mod warehouse;
 pub mod yard;
 
 pub use container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
-pub use layout::{Block, Slot, TerminalLayout};
+pub use layout::{Block, BlockKind, Slot, TerminalLayout};
 pub use snapshot::TerminalSnapshot;
 pub use yard::{Yard, YardError};

@@ -14,10 +14,19 @@ pub struct Slot {
     pub tier: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockKind {
+    Storage,
+    /// Empty containers are checked and kept here until they are needed again.
+    Depot,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
     pub name: String,
+    pub kind: BlockKind,
     pub bays: u16,
     pub rows: u16,
     pub tiers: u16,

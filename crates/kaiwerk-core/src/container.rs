@@ -99,6 +99,9 @@ pub enum ContainerKind {
 pub enum Departure {
     Truck,
     Ship,
+    Rail,
+    /// Unpacked in the warehouse of the terminal.
+    Warehouse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
