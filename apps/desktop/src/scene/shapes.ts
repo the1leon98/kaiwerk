@@ -20,9 +20,27 @@ export function finish(geometry: THREE.BufferGeometry, tone: Tone): THREE.Buffer
   return result.setAttribute('color', new THREE.BufferAttribute(tones, 3));
 }
 
+/** Triangles of a box with the edge length 1. Thousands of boxes are made from it at the start. */
+const UNIT = (() => {
+  const unit = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  return {
+    corners: unit.getAttribute('position').array,
+    normals: unit.getAttribute('normal').array as Float32Array,
+  };
+})();
+
 /** A box with its size and centre. */
 export function box(size: Vec, center: Vec, tone: Tone = 1): THREE.BufferGeometry {
-  return finish(new THREE.BoxGeometry(...size).translate(...center), tone);
+  const corners = new Float32Array(UNIT.corners.length);
+  for (let i = 0; i < corners.length; i += 3) {
+    corners[i] = (UNIT.corners[i] ?? 0) * size[0] + center[0];
+    corners[i + 1] = (UNIT.corners[i + 1] ?? 0) * size[1] + center[1];
+    corners[i + 2] = (UNIT.corners[i + 2] ?? 0) * size[2] + center[2];
+  }
+  const geometry = new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.BufferAttribute(corners, 3))
+    .setAttribute('normal', new THREE.BufferAttribute(UNIT.normals.slice(), 3));
+  return finish(geometry, tone);
 }
 
 /** A straight bar between two points. */
@@ -33,8 +51,8 @@ export function beam(from: Vec, to: Vec, thickness: number, tone: Tone = 1): THR
   helper.position.copy(start).add(end).multiplyScalar(0.5);
   helper.lookAt(end);
   helper.updateMatrix();
-  const geometry = new THREE.BoxGeometry(thickness, thickness, start.distanceTo(end));
-  return finish(geometry.applyMatrix4(helper.matrix), tone);
+  const bar = box([thickness, thickness, start.distanceTo(end)], [0, 0, 0], tone);
+  return bar.applyMatrix4(helper.matrix);
 }
 
 /** A round bar along one axis, also used for wheels. */
