@@ -1,12 +1,11 @@
 import { useId, useState } from 'react';
 import type { Language, Translate } from '../i18n';
+import { AREAS } from '../journey';
 import { slotLabel, type Selection } from '../model';
 import type { Playback } from '../playback';
 import type { Theme } from '../preferences';
 import type { Focus } from '../scene/TerminalScene';
 import { searchContainers, yardSlot } from '../selection';
-
-const VIEWS = ['overview', 'quay', 'yard', 'gate', 'top'] as const;
 
 interface Props {
   t: Translate;
@@ -29,15 +28,15 @@ export function TopBar(props: Props) {
       <span className="badge" title={t('simulatedHint')}>
         {t('simulated')}
       </span>
-      <nav className="pill" aria-label={t('view')}>
-        {VIEWS.map((type) => (
+      <nav className="pill areas" aria-label={t('view')}>
+        {AREAS.map((type) => (
           <button
             key={type}
             type="button"
             aria-pressed={focus.type === type}
             onClick={() => onFocus({ type })}
           >
-            {t(`view${type}`)}
+            {t(`area${type}`)}
           </button>
         ))}
       </nav>

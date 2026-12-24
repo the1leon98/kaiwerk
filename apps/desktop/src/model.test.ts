@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { clock, hasPower, slotLabel, slotPoint } from './model';
+import { clock, dayOf, hasPower, slotLabel, slotPoint } from './model';
 import { small } from './testData';
 
 const { layout } = small.start;
@@ -19,4 +19,10 @@ it('starts the clock at six', () => {
   expect(clock(0)).toBe('06:00');
   expect(clock(3 * 3600 + 125)).toBe('09:02');
   expect(clock(20 * 3600)).toBe('02:00');
+});
+
+it('shows times of other days', () => {
+  expect([clock(0), dayOf(0)]).toEqual(['06:00', 0]);
+  expect([clock(-7 * 3600), dayOf(-7 * 3600)]).toEqual(['23:00', -1]);
+  expect([clock(18 * 3600), dayOf(18 * 3600)]).toEqual(['00:00', 1]);
 });

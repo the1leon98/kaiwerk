@@ -1,5 +1,5 @@
 import type { Geometry } from '../model';
-import { beam, box, cylinder, merge, railing, type Model } from './shapes';
+import { beam, box, cylinder, flatRoof, merge, railing, type Model } from './shapes';
 
 const SIDES = [-1, 1] as const;
 
@@ -33,6 +33,11 @@ export function customsSite(geometry: Geometry): Model {
     paint.push(box([0.5, 0.5, 7.2], [end, 6.4, scannerLane], 1.2));
     lamps.push(box([0.2, 0.3, 5], [end, 6.05, scannerLane]));
   }
+  paint.push(
+    ...flatRoof([middle - 13, 8.7, scannerLane], [12, 11.4], 2),
+    ...flatRoof([middle + 13, 8.7, scannerLane], [12, 11.4], 2),
+    ...flatRoof([middle, 4.4, scannerLane - 14], [16.6, 8.6], 3),
+  );
   // Control room next to the tunnel.
   paint.push(box([16, 4, 8], [middle, 2, scannerLane - 14], 1.2));
   paint.push(box([17, 0.4, 9], [middle, 4.2, scannerLane - 14], 0.8));
@@ -54,6 +59,7 @@ export function customsSite(geometry: Geometry): Model {
     box([52, 11, 17], [office, 5.5, 196], 1.2),
     box([53, 0.5, 18], [office, 11.2, 196], 0.8),
   );
+  paint.push(...flatRoof([office, 11.4, 196], [52.6, 17.6], 9));
   paint.push(
     box([8, 3.6, 4], [office, 1.8, 206.4], 1.4),
     box([10, 0.4, 6], [office, 3.8, 207], 0.9),

@@ -1,5 +1,5 @@
 import type { Geometry } from '../model';
-import { beam, box, cylinder, merge, railing, type Model } from './shapes';
+import { beam, box, cylinder, flatRoof, merge, railing, type Model } from './shapes';
 
 /** Ground at the sides and behind the yard, in metres. */
 export const MARGIN = 34;
@@ -61,6 +61,7 @@ export function yardEquipment(geometry: Geometry, half: number, depth: number): 
   const office = -520;
   paint.push(box([64, 15, 20], [office, 7.5, 120], 1.1));
   paint.push(box([65, 0.5, 21], [office, 15.2, 120], 0.75));
+  paint.push(...flatRoof([office, 15.4, 120], [64.6, 20.6], 10));
   for (let floor = 0; floor < 4; floor += 1) {
     for (let x = office - 29; x <= office + 29; x += 3.4) {
       const lit = (Math.round(x) * 3 + floor * 7) % 5 < 2;

@@ -1,8 +1,8 @@
 import type { Language, Translate } from '../i18n';
-import type { JobGroup, Selection } from '../model';
+import { currentStage } from '../journey';
+import { JOB_GROUPS, type Selection } from '../model';
 import { Playback, type Summary } from '../playback';
 import type { Layers } from '../scene/TerminalScene';
-import { placeText } from './places';
 
 interface Props {
   t: Translate;
@@ -15,8 +15,7 @@ interface Props {
   onSelect: (selection: Selection) => void;
 }
 
-const GROUPS: JobGroup[] = ['import', 'export', 'truck', 'rehandle'];
-const VISIBLE_JOBS = 6;
+const VISIBLE_JOBS = 5;
 
 export function StatusPanel(props: Props) {
   const { t, language, playback, summary, layers, selection, onLayers, onSelect } = props;
@@ -36,6 +35,10 @@ export function StatusPanel(props: Props) {
         <p className="card">
           <span>{t('trucksInside')}</span>
           <strong className="number">{summary.trucks}</strong>
+        </p>
+        <p className="card">
+          <span>{t('trainsInside')}</span>
+          <strong className="number">{summary.trains.length}</strong>
         </p>
       </section>
 
@@ -57,7 +60,7 @@ export function StatusPanel(props: Props) {
       <section>
         <h2>{t('jobs')}</h2>
         <ul className="legend">
-          {GROUPS.map((group) => (
+          {JOB_GROUPS.map((group) => (
             <li key={group}>
               <span className={`dot ${group}`} aria-hidden="true" />
               <span>{t(`group${group}`)}</span>
@@ -68,6 +71,7 @@ export function StatusPanel(props: Props) {
         <ul className="jobs">
           {jobs.slice(-VISIBLE_JOBS).map(({ move: index, group }) => {
             const move = playback.move(index);
+            const stage = currentStage(playback, move.container);
             const active = selection?.type === 'container' && selection.index === move.container;
             return (
               <li key={index}>
@@ -78,8 +82,8 @@ export function StatusPanel(props: Props) {
                   onClick={() => onSelect({ type: 'container', index: move.container })}
                 >
                   <span className="number">{playback.containers[move.container]?.id}</span>
-                  <span className="muted small number">
-                    {placeText(t, playback, move.from)} → {placeText(t, playback, move.to)}
+                  <span className="muted small">
+                    {t(group === 'rehandle' || !stage ? `group${group}` : `stage${stage}`)}
                   </span>
                 </button>
               </li>

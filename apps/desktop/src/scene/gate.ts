@@ -1,5 +1,5 @@
 import type { Geometry } from '../model';
-import { beam, box, cylinder, merge, profile, railing, type Model } from './shapes';
+import { beam, box, cylinder, flatRoof, merge, profile, railing, type Model } from './shapes';
 
 const SIDES = [-1, 1] as const;
 
@@ -64,10 +64,16 @@ export function gateSite(geometry: Geometry): Model {
     for (const z of [low - 0.4, road, high + 0.4])
       paint.push(cylinder('y', 0.32, 7.6, [x, 3.8, z], 1));
   }
-  paint.push(
-    box([28, 1, depth + 6], [gate + 2, 8.1, middle], 1.1),
-    box([28.6, 0.3, depth + 6.6], [gate + 2, 8.7, middle], 0.75),
-  );
+  // It is made of slats, so the trucks below can be seen from above.
+  for (const x of [gate - 11.6, gate + 2, gate + 15.6]) {
+    paint.push(box([0.8, 1, depth + 6], [x, 8.1, middle], 1.1));
+  }
+  for (const z of [low - 2.6, high + 2.6]) {
+    paint.push(box([28, 1, 0.8], [gate + 2, 8.1, z], 1.1));
+  }
+  for (let z = low - 1; z < high + 2; z += 1.9) {
+    paint.push(box([27.4, 0.14, 0.34], [gate + 2, 8.5, z], 0.95));
+  }
   for (const z of lanes) {
     lamps.push(
       box([16, 0.12, 0.5], [gate + 2, 7.55, z]),
@@ -91,7 +97,8 @@ export function gateSite(geometry: Geometry): Model {
   }
   for (let x = -6.6; x <= 7; x += 2.7) {
     lamps.push(box([1.7, 1.2, 0.08], [gx + x, 2.4, gz - 4.53]));
-    dark.push(box([1.7, 1.2, 0.08], [gx + x, 2.4, gz + 4.53], 0.9));
+    const window = box([1.7, 1.2, 0.08], [gx + x, 2.4, gz + 4.53], 0.9);
+    (Math.abs(x) < 3 ? lamps : dark).push(window);
   }
   // Door with canopy and steps.
   paint.push(
@@ -107,6 +114,7 @@ export function gateSite(geometry: Geometry): Model {
   paint.push(beam([gx + 9.6, 1.4, gz + 6], [gx + 2.6, 5.2, gz + 6], 0.08, 1.3));
   paint.push(...railing([gx - 8.8, 4.1, gz - 5], [gx + 8.8, 4.1, gz - 5], 1.3));
   paint.push(...railing([gx + 8.8, 4.1, gz - 5], [gx + 8.8, 4.1, gz + 5], 1.3));
+  paint.push(...flatRoof([gx - 2.6, 7.65, gz], [11.8, 9.8], 0));
   // Roof: antennas, air conditioning, search lights and cameras.
   paint.push(
     box([1.8, 1, 1.4], [gx - 5, 8.2, gz + 1], 1.1),

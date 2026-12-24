@@ -109,7 +109,7 @@ it('lists running jobs and shows where the container goes', async () => {
   render(<App />);
   await screen.findByTestId('scene');
   const playback = pass(330);
-  const move = playback.move(playback.active[0] ?? -1);
+  const move = playback.move(playback.active.at(-1) ?? -1);
   const id = playback.containers[move.container]?.id ?? '';
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${id}`) }));
   expect(screen.getByRole('heading', { name: id })).toBeTruthy();
@@ -136,4 +136,31 @@ it('waits for the user when reduced motion is wanted', async () => {
   await screen.findByTestId('scene');
   expect(scene.props?.speed).toBe(0);
   expect(screen.getByRole('button', { name: 'Abspielen' })).toBeTruthy();
+});
+
+it('shows the steps of a container and whether customs is finished', async () => {
+  const { cargo, stages } = demo.day;
+  const cleared = stages.indexOf('cleared');
+  const index = demo.start.containers.findIndex((_, container) => {
+    const time = cargo[container]?.steps.find(([stage]) => stage === cleared)?.[1];
+    return time !== undefined && time !== null && time > 60 && time < 3600;
+  });
+  const id = demo.start.containers[index]?.id ?? '';
+  render(<App />);
+  const search = await screen.findByRole('searchbox');
+  fireEvent.change(search, { target: { value: id } });
+  fireEvent.submit(search);
+  const panel = screen.getByRole('complementary', { name: id });
+  expect(panel.textContent).toMatch(/Zoll (noch offen|prüft gerade)/);
+  pass(3600);
+  expect(panel.textContent).toContain('Zoll fertig');
+});
+
+it('shows the figures of an area', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Zoll' }));
+  expect(screen.getByRole('region', { name: 'Zoll' }).textContent).toContain('Heute geröntgt');
+  fireEvent.click(screen.getByRole('button', { name: 'Lagerhaus' }));
+  expect(screen.queryByRole('region', { name: 'Zoll' })).toBeNull();
+  expect(screen.getByRole('region', { name: 'Lagerhaus' }).textContent).toContain('Paletten');
 });

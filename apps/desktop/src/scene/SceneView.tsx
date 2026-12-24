@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Translate } from '../i18n';
+import type { Area } from '../journey';
 import type { Selection } from '../model';
 import type { Playback, Summary } from '../playback';
 import type { Theme } from '../preferences';
@@ -17,6 +18,9 @@ interface Props {
   selection: Selection | null;
   focus: Focus;
   onSelect: (selection: Selection | null) => void;
+  /** The selection was changed with the keyboard, so the view has to follow. */
+  onShow: (selection: Selection) => void;
+  onArea: (area: Area) => void;
   onTick: (summary: Summary) => void;
 }
 
@@ -37,11 +41,13 @@ const KEYS: Partial<Record<string, Direction>> = {
 };
 
 export function SceneView(props: Props) {
-  const { t, playback, theme, layers, speed, run, selection, focus, onSelect, onTick } = props;
+  const { t, playback, theme, layers, speed, run, selection, focus } = props;
+  const { onSelect, onShow, onArea, onTick } = props;
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<TerminalScene | null>(null);
   const [failed, setFailed] = useState(false);
   const handlePick = useEffectEvent(onSelect);
+  const handleArea = useEffectEvent(onArea);
   const handleTick = useEffectEvent(onTick);
 
   useEffect(() => {
@@ -51,6 +57,7 @@ export function SceneView(props: Props) {
     try {
       created = new TerminalScene(element, playback, {
         onPick: (picked) => handlePick(picked),
+        onArea: (area) => handleArea(area),
         onTick: (summary) => handleTick(summary),
       });
     } catch (error) {
@@ -70,7 +77,14 @@ export function SceneView(props: Props) {
   useEffect(() => scene?.setTheme(theme), [scene, theme]);
   useEffect(() => scene?.setLayers(layers), [scene, layers]);
   useEffect(() => scene?.setSpeed(speed), [scene, speed]);
-  useEffect(() => scene?.setStatusText((status) => t(`ship${status}`)), [scene, t]);
+  useEffect(
+    () =>
+      scene?.setTexts(
+        (status) => t(`ship${status}`),
+        (area) => t(`area${area}`),
+      ),
+    [scene, t],
+  );
   useEffect(() => scene?.setSelection(selection), [scene, selection]);
   useEffect(() => scene?.focusOn(focus), [scene, focus]);
   useEffect(() => {
@@ -96,7 +110,8 @@ export function SceneView(props: Props) {
         const direction = KEYS[event.key];
         if (!direction) return;
         event.preventDefault();
-        onSelect(moveSelection(playback, selection, direction));
+        const next = moveSelection(playback, selection, direction);
+        if (next) onShow(next);
       }}
     />
   );

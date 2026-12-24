@@ -53,7 +53,7 @@ test('the scene can be used with the keyboard', async ({ page }) => {
 
 test('a moving container can be clicked and followed to its target', async ({ page }) => {
   await page.evaluate(() => window.kaiwerkScene?.skip(330));
-  const move = demo.day.moves.find(
+  const move = demo.day.moves.findLast(
     ({ keys, kind }) =>
       kind === 'import' && (keys[0]?.[0] ?? 0) < 330 && (keys.at(-1)?.[0] ?? 0) > 330,
   );
@@ -63,7 +63,7 @@ test('a moving container can be clicked and followed to its target', async ({ pa
   await page.getByRole('button', { name: id }).click();
   await page.getByRole('button', { name: 'Auswahl aufheben' }).click();
   await clickInScene(page, { type: 'container', index: move.container });
-  const details = page.getByRole('region', { name: id });
+  const details = page.getByRole('complementary', { name: id });
   await expect(details.getByText('Schiff ins Lager')).toBeVisible();
 
   await page.evaluate(
@@ -96,5 +96,24 @@ test('the panels match the scene after every pause', async ({ page }) => {
     const shown = await status.innerText();
     await page.evaluate(() => window.kaiwerkScene?.skip(0));
     expect(await status.innerText()).toBe(shown);
+  }
+});
+
+test('the view from inside the warehouse opens goods with a click', async ({ page }) => {
+  const lot = demo.day.warehouse.lots.findIndex(({ at }) => (at[0]?.[2] ?? 0) > 235);
+  await page.getByRole('button', { name: 'Lagerhaus', exact: true }).click();
+  await clickInScene(page, { type: 'lot', lot });
+  await expect(page.getByRole('region', { name: 'Ware im Regal' })).toBeVisible();
+  // From outside the roof is closed again.
+  await page.getByRole('button', { name: 'Auswahl aufheben' }).click();
+  await page.getByRole('button', { name: 'Von oben' }).click();
+  await clickInScene(page, { type: 'lot', lot });
+  await expect(page.getByRole('region', { name: 'Ware im Regal' })).toBeHidden();
+});
+
+test('every area has its own view', async ({ page }) => {
+  for (const name of ['Kai', 'Lager', 'Zoll', 'Lagerhaus', 'Leerdepot', 'Bahn', 'Tor']) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('region', { name, exact: true })).toBeVisible();
   }
 });

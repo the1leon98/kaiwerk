@@ -247,6 +247,12 @@ export const JOB_GROUPS = [
 ] as const;
 export type JobGroup = (typeof JOB_GROUPS)[number];
 
+/** One value for every kind of job. */
+export function perJobGroup<T>(create: (group: JobGroup) => T): Record<JobGroup, T> {
+  const entries = JOB_GROUPS.map((group) => [group, create(group)]);
+  return Object.fromEntries(entries) as Record<JobGroup, T>;
+}
+
 export function jobGroup(kind: MoveKind): JobGroup {
   return kind === 'delivery' || kind === 'pickup' ? 'truck' : kind;
 }
@@ -282,9 +288,17 @@ export function slotPoint(start: TerminalSnapshot, slot: Slot, bays: number): Po
   };
 }
 
+const DAY = 24 * 60;
 /** The day starts at six in the morning. */
+const START = 6 * 60;
+
+/** Day of a time: 0 is today, -1 yesterday. */
+export function dayOf(seconds: number): number {
+  return Math.floor((Math.floor(seconds / 60) + START) / DAY);
+}
+
 export function clock(seconds: number): string {
-  const minutes = Math.floor(seconds / 60) + 6 * 60;
+  const minutes = Math.floor(seconds / 60) + START - dayOf(seconds) * DAY;
   const pad = (value: number) => String(value).padStart(2, '0');
-  return `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 }

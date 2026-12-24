@@ -29,20 +29,30 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 | | |
 |---|---|
 | **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays dark. |
+| **Follow every step** | Click a container to see its way through the port: unloading, storage, customs, release and pick-up, with times. Look into the customs area, the warehouse, the railway and the gate. |
 | **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
 | **Local first** | The simulation runs on your computer, without an external service. Planning will too. *(planned)* |
 
 ## Screenshots
 
-These images come from the running Windows app with simulated demo data.
+These images show the running interface with simulated demo data.
 
-![Terminal on black with two ships, cranes and glowing routes](docs/screenshots/s02-overview.png)
+![Port on black with ships, yard, customs, warehouse, railway and glowing routes](docs/screenshots/s02-overview.png)
 
 *Overview – every glowing line leads from a moving container to its target. Blue comes from a ship, violet
-goes to a ship, green belongs to a truck and red is an extra move.*
+goes to a ship, green belongs to a truck, cyan to the railway, orange to customs, pink to the warehouse, and
+red is an extra move.*
 
-![Two ships at the quay, cranes and a container on its way to a ship](docs/screenshots/s02-quay.png)
+![Yellow container at the customs hall with its steps on the left](docs/screenshots/s02-journey.png)
+
+*Steps of a container – where it is, whether customs is finished with it and what comes next.*
+
+![Racks with goods and forklifts inside the warehouse](docs/screenshots/s02-warehouse.png)
+
+*Inside the warehouse – goods of one receiver glow after a click.*
+
+![Ships of different sizes at the quay below the cranes](docs/screenshots/s02-quay.png)
 
 *Quay – everything at rest is grey, moving containers and their targets glow. The list on the left shows
 every running job, and the camera can follow a container.*

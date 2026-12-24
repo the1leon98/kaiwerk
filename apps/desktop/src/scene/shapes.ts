@@ -74,6 +74,28 @@ export function railing(from: Vec, to: Vec, tone = 1): THREE.BufferGeometry[] {
   return parts;
 }
 
+/** Low wall around a flat roof, with ventilation units and pipes on it. */
+export function flatRoof(
+  [x, y, z]: Vec,
+  [width, depth]: [number, number],
+  units: number,
+): THREE.BufferGeometry[] {
+  const parts = [-1, 1].flatMap((side) => [
+    box([width, 0.7, 0.3], [x, y + 0.35, z + side * (depth / 2 - 0.15)], 1.35),
+    box([0.3, 0.7, depth], [x + side * (width / 2 - 0.15), y + 0.35, z], 1.35),
+  ]);
+  for (let i = 0; i < units; i += 1) {
+    const at = x + ((i + 0.5) / units - 0.5) * (width - 3);
+    const shift = (i % 2 === 0 ? 1 : -1) * depth * 0.16;
+    parts.push(
+      box([2.6, 1.3, 1.9], [at, y + 0.65, z + shift], 1.3),
+      cylinder('y', 0.62, 0.2, [at - 0.4, y + 1.4, z + shift], 0.5),
+      box([0.3, 0.3, depth * 0.3], [at + 1.8, y + 0.2, z], 0.75),
+    );
+  }
+  return parts;
+}
+
 export function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const merged = mergeGeometries(parts);
   for (const part of parts) part.dispose();

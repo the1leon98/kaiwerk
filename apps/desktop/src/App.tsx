@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { translator, type Language } from './i18n';
+import type { Area } from './journey';
 import { loadDay } from './load';
 import type { Selection } from './model';
+import { AreaPanel } from './panels/AreaPanel';
 import { BlockBar } from './panels/BlockBar';
 import { DetailPanel } from './panels/DetailPanel';
+import { JourneyPanel } from './panels/JourneyPanel';
 import { PlayBar, SPEEDS } from './panels/PlayBar';
 import { StatusPanel } from './panels/StatusPanel';
 import { TopBar } from './panels/TopBar';
@@ -118,6 +121,8 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         selection={selection}
         focus={focus}
         onSelect={setSelection}
+        onShow={selectAndShow}
+        onArea={(type) => setFocus({ type })}
         onTick={setSummary}
       />
       <TopBar
@@ -131,16 +136,28 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         onTheme={onTheme}
         onSelect={selectAndShow}
       />
-      <StatusPanel
-        t={t}
-        language={language}
-        playback={playback}
-        summary={summary}
-        layers={layers}
-        selection={selection}
-        onLayers={setLayers}
-        onSelect={selectAndShow}
-      />
+      {selection?.type === 'container' ? (
+        <JourneyPanel
+          t={t}
+          language={language}
+          playback={playback}
+          summary={summary}
+          container={selection.index}
+          onFollow={() => selectAndShow({ ...selection })}
+          onClose={() => setSelection(null)}
+        />
+      ) : (
+        <StatusPanel
+          t={t}
+          language={language}
+          playback={playback}
+          summary={summary}
+          layers={layers}
+          selection={selection}
+          onLayers={setLayers}
+          onSelect={selectAndShow}
+        />
+      )}
       <BlockBar
         t={t}
         language={language}
@@ -149,15 +166,24 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         focus={focus}
         onFocus={setFocus}
       />
-      {selection && (
+      {selection && selection.type !== 'container' && (
         <DetailPanel
           t={t}
           language={language}
           playback={playback}
           summary={summary}
           selection={selection}
-          onFollow={() => selectAndShow({ ...selection })}
           onClose={() => setSelection(null)}
+          onContainer={(index) => selectAndShow({ type: 'container', index })}
+        />
+      )}
+      {(!selection || selection.type === 'container') && isArea(focus.type) && (
+        <AreaPanel
+          t={t}
+          language={language}
+          playback={playback}
+          summary={summary}
+          area={focus.type}
         />
       )}
       <PlayBar
@@ -175,4 +201,9 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
       />
     </div>
   );
+}
+
+/** Areas with their own panel. The other views show the whole port, a block or a selection. */
+function isArea(type: Focus['type']): type is Exclude<Area, 'overview' | 'top'> {
+  return !['overview', 'top', 'block', 'selection'].includes(type);
 }

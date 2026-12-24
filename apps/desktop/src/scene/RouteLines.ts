@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import type { JobGroup, Key } from '../model';
+import { perJobGroup, type JobGroup, type Key } from '../model';
 import { glowing, type Palette } from './palette';
 
 /** Long parts are split, so the line can end close to the moving container. */
@@ -31,12 +31,7 @@ export class RouteLines {
         transparent: true,
         depthTest: false,
       });
-    this.materials = {
-      import: material(),
-      export: material(),
-      truck: material(),
-      rehandle: material(),
-    };
+    this.materials = perJobGroup(material);
   }
 
   setPalette(palette: Palette): void {
