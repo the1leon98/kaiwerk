@@ -127,10 +127,10 @@ export class TerminalScene {
     ground: new THREE.MeshStandardMaterial({ roughness: 0.92 }),
     quay: new THREE.MeshStandardMaterial({ roughness: 0.95 }),
     marking: new THREE.MeshStandardMaterial({ roughness: 0.8 }),
-    steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 }),
+    steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
     /** Tyres, glass and vents. */
     dark: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4 }),
-    ship: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.1 }),
+    ship: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
     hull: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.2 }),
     rim: new THREE.LineBasicMaterial(),
     lamps: new THREE.MeshBasicMaterial(),
@@ -203,7 +203,13 @@ export class TerminalScene {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.65, 0.35, 0.95);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.27, 0.25, 1.2);
+    // Decide by the strongest colour instead of the brightness, otherwise blue would hardly glow.
+    const filter = this.bloom.materialHighPassFilter;
+    filter.fragmentShader = filter.fragmentShader.replace(
+      'luminance( texel.xyz )',
+      'max( texel.r, max( texel.g, texel.b ) )',
+    );
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -572,8 +578,8 @@ export class TerminalScene {
       textures.containerGeometry(BOX.width, BOX.height, BOX[size]),
       new THREE.MeshStandardMaterial({
         ...textures.containerSurface(BOX[size], surface),
-        roughness: 0.6,
-        metalness: 0.15,
+        // Rough enough that sunlight on white roofs is never as bright as a glowing container.
+        roughness: 0.9,
       }),
       indexes.length,
     );
@@ -801,6 +807,8 @@ export class TerminalScene {
       mark.body.position.set(pose.x, pose.y + BOX.height / 2 + 0.08, pose.z);
       mark.body.rotation.y = pose.heading;
       mark.halo.position.set(pose.x, 0.2, pose.z);
+      // There is no ground beyond the quay.
+      mark.halo.visible = pose.z > 0;
     }
     this.routes.update(playback.active, playback.time, this.animation);
   }

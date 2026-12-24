@@ -53,14 +53,14 @@ export const PALETTES: Record<Theme, Palette> = {
     label: '#d5deee',
     containers: ['#8f9cb0', '#5f6d83', '#b3bdcc', '#414c5e', '#77859b', '#2b3442', '#9ba7b9'],
     reefer: '#e6ebf2',
-    jobs: { import: '#2492ff', export: '#a259ff', truck: '#12c987', rehandle: '#ff3b50' },
+    jobs: { import: '#1478ff', export: '#9038ff', truck: '#12e695', rehandle: '#ff2c42' },
     free: '#3f74ff',
     problem: '#ff3346',
     selected: '#ffc34d',
     sky: 0.55,
-    sun: 2.5,
+    sun: 2.3,
     surroundings: 0.32,
-    glow: 3.2,
+    glow: 2.2,
     halo: 0.5,
   },
   light: {
@@ -91,13 +91,7 @@ export const PALETTES: Record<Theme, Palette> = {
   },
 };
 
-/**
- * Colour of something that glows. Green looks brighter to the eye than blue, so every colour is
- * adjusted to glow about equally strong.
- */
+/** Colour of something that glows. */
 export function glowing(color: string, palette: Palette, factor = 1): THREE.Color {
-  const result = new THREE.Color(color);
-  const seen = 0.2126 * result.r + 0.7152 * result.g + 0.0722 * result.b;
-  const balance = Math.sqrt(0.28 / Math.max(seen, 0.05));
-  return result.multiplyScalar(Math.max(1, palette.glow * factor * balance));
+  return new THREE.Color(color).multiplyScalar(Math.max(1, palette.glow * factor));
 }
