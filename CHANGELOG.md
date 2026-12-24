@@ -10,3 +10,6 @@ All notable changes to KAIWERK are listed here.
   blocked containers.
 - Reproducible demo terminal with simulated data.
 - Windows check on GitHub Actions.
+- Desktop app with an interactive 3D view of the terminal, free positions, containers that need extra
+  moves, search, details, keyboard control, light and dark appearance, German and English.
+- GitHub Actions builds the Windows app.

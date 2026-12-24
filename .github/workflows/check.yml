@@ -29,8 +29,23 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
       - name: Install frontend packages
-        if: hashFiles('apps/desktop/package-lock.json') != ''
         run: npm.cmd ci
         working-directory: apps/desktop
       - name: Run all checks
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check.ps1
+      - name: Interface tests
+        run: |
+          npx.cmd playwright install chromium
+          npm.cmd run test:ui
+        working-directory: apps/desktop
+      - name: Build Windows app
+        run: npx.cmd tauri build
+        working-directory: apps/desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kaiwerk-windows
+          path: |
+            target/release/kaiwerk-desktop.exe
+            target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14

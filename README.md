@@ -4,7 +4,7 @@
 
 **A Windows app that shows a container terminal in 3D and suggests where each container should go.**
 
-![Status](https://img.shields.io/badge/status-planned-6b7280?style=flat-square)
+![Status](https://img.shields.io/badge/status-in%20development-6b7280?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%2011-1c1d21?style=flat-square)
 ![Core](https://img.shields.io/badge/core-Rust-1c1d21?style=flat-square)
 ![UI](https://img.shields.io/badge/UI-Tauri%202%20%2B%20React%20%2B%20Three.js-1c1d21?style=flat-square)
@@ -28,7 +28,7 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 
 | | |
 |---|---|
-| **See the yard** | An interactive 3D model in white, grey and black. Color marks only what matters. *(planned)* |
+| **See the yard** | An interactive 3D model in white, grey and black. Color marks only what matters: free positions, the selection and containers that need extra moves. |
 | **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
 | **Local first** | Simulation and planning run on your computer, without an external AI service. *(planned)* |
@@ -63,7 +63,7 @@ flowchart LR
 
 ## Getting started
 
-There is nothing to install yet. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md).
+There is no release yet. Development setup: see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## License
 

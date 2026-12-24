@@ -6,13 +6,27 @@
 - Rust (stable, MSVC toolchain) and the Microsoft C++ Build Tools
 - WebView2, which is part of Windows 11
 
+## Start the app
+
+```powershell
+cd apps/desktop
+npm.cmd ci
+npx.cmd tauri dev
+```
+
+`npm.cmd run dev` shows the interface in a browser without Rust. It uses a saved copy of the demo terminal
+(`fixtures/demo.json`), which a Rust test compares with the core.
+
 ## Checks
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/check.ps1
 ```
 
-The script runs formatting, linting, type checks, tests and the frontend build.
+The script runs formatting, linting, type checks, tests and the frontend build. The interface tests need a
+browser and run separately: `npx.cmd playwright install chromium`, then `npm.cmd run test:ui`.
+
+Every push of `main` or a `task/` branch runs the same checks on GitHub Actions and builds the Windows app.
 
 ## Commit identity
 

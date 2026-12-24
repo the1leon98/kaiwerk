@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kaiwerk-core"]
+members = ["crates/kaiwerk-core", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

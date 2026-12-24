@@ -1,5 +1,5 @@
 //! Prints the demo terminal as JSON. The frontend tests use this file:
-//! `cargo run -p kaiwerk-core --example export_demo > apps/desktop/src/fixtures/demo.json`
+//! `cargo run -p kaiwerk-core --example export_demo > apps/desktop/fixtures/demo.json`
 
 use kaiwerk_core::TerminalSnapshot;
 use kaiwerk_core::demo::{DEMO_SEED, demo_yard};

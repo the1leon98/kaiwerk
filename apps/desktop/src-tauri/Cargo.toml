@@ -1,0 +1,17 @@
+[package]
+name = "kaiwerk-desktop"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "KAIWERK desktop app"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+kaiwerk-core = { path = "../../../crates/kaiwerk-core" }
+tauri = "2"
+
+[lints]
+workspace = true

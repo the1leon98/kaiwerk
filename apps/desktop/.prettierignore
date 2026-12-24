@@ -1,0 +1,6 @@
+dist
+fixtures
+src-tauri
+test-results
+playwright-report
+package-lock.json
