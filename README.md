@@ -18,8 +18,8 @@
 Containers in a yard are stacked. When the container you need stands below others, a crane has to move
 those first. These extra moves cost time and energy and earn nothing.
 
-KAIWERK is built for the control room of a container terminal. It shows the yard in 3D and is planned to
-suggest storage positions that avoid extra moves, with a reason for every suggestion. A person decides.
+KAIWERK is built for the control room of a container terminal. It shows the yard in 3D and suggests storage
+positions that avoid extra moves, with a reason for every suggestion. A person decides.
 
 > The terminal in KAIWERK is arranged like Container Terminal Altenwerder in Hamburg. Everything that
 > happens there is simulated: ships, containers, times and figures are invented. KAIWERK is a portfolio
@@ -31,9 +31,9 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 |---|---|
 | **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays calm. |
 | **Follow every step** | Click a container to see its way through the port: unloading, storage, customs, release and pick-up, with times. Click a building to zoom in, and look into the customs area, the warehouse, the railway and the gate. |
-| **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
-| **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
-| **Local first** | The simulation runs on your computer, without an external service. Planning will too. *(planned)* |
+| **Suggest and explain** | Every storage suggestion comes with a reason, and a person accepts or rejects it. |
+| **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. |
+| **Local first** | Simulation and planning run on your computer, without an external service. |
 
 ## Screenshots
 
@@ -44,6 +44,10 @@ These images show the running interface with simulated demo data. Map © OpenStr
 *Overview – every glowing line leads from a moving container to its target. Blue comes from a ship, violet
 goes to a ship, green belongs to a truck, cyan to the railway, orange to customs, pink to the warehouse, and
 red is an extra move.*
+
+![Planning panel with a comparison and suggestions, two marked positions in the yard](docs/screenshots/s03-planning.png)
+
+*Planning – the suggested position is blue, the one of the simple rule is red. The table compares the whole day.*
 
 ![Terminal from above with quay, 26 blocks, railway, gates and halls](docs/screenshots/s02-top.png)
 
@@ -96,6 +100,29 @@ real size.*
 The outlines are simplified, and the heights of many buildings are estimated. The map data and its license are
 described in [apps/desktop/src/data](apps/desktop/src/data/README.md).
 
+## How the planner works
+
+For every arriving container the planner rates all free positions in the yard. It uses what a terminal knows:
+where every container stands and when it is planned to leave. A position is good when
+
+- the containers below leave later, with enough time in between, because ships and trucks are not punctual,
+- it fits closely, so the good places stay free for others,
+- the crane of the block is free soon and the way is short.
+
+It is a calculation with fixed rules, not a trained model. It does not know in advance when customs picks a
+container or when a truck is late.
+
+Without the planner, a simple rule takes the lowest suitable stack in the block whose crane is free first. Six
+simulated days, each calculated with both, gave these results:
+
+| Simulated day of 24 hours | Demo day | Six different days |
+|---|---|---|
+| Extra moves per 100 fetched containers | 83 → 72 | 11 to 14 % fewer |
+| Containers in the way at the end of the day | 4,482 → 2,763 | 34 to 40 % fewer |
+
+On the first day most extra moves are caused by containers that already stood in the yard, so the larger part of the
+benefit follows later. These are results of the simulation and no promise for a real terminal.
+
 ## Ship models
 
 All models are built in code from the dimensions of real ships. Names and colors are invented, and KAIWERK has
@@ -113,7 +140,7 @@ fit below the Köhlbrand bridge on the way to Altenwerder.
 
 ```mermaid
 flowchart LR
-  core["Rust core<br/>terminal model and simulated day"] --> shell["Tauri 2 shell"]
+  core["Rust core<br/>terminal model, planner and simulated day"] --> shell["Tauri 2 shell"]
   shell --> ui["React interface"]
   ui --> scene["Three.js scene"]
 ```
@@ -131,7 +158,7 @@ flowchart LR
 
 - [x] Sprint 1: explore the terminal in 3D
 - [x] Sprint 2: play a simulated day with ships, trucks and cranes
-- [ ] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
+- [x] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
 - [ ] Sprint 4: learn pickup times
 - [ ] Sprint 5: crane maintenance
 - [ ] Sprint 6: energy optimization

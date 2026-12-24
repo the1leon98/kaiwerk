@@ -4,6 +4,28 @@ All notable changes to KAIWERK are listed here.
 
 ## [Unreleased]
 
+## [0.1.0]
+
+First version with a planner. It suggests storage positions, and a person decides.
+
+### Added
+- Suggested positions for arriving containers, each with a reason and the position of the simple rule for
+  comparison. Both are marked in the 3D view.
+- Suggestions can be accepted or rejected one by one or for the rest of the day. The day is then planned again
+  from ten simulated minutes later, everything before stays as it was.
+- Comparison of the same day without the planner, with the own decisions and with all suggestions accepted:
+  extra moves, extra moves per 100 fetched containers, and containers that are still in the way at the end.
+
+### Changed
+- The app starts faster: the day is calculated in about half the time and while the window opens, and the 3D
+  view is built faster.
+- Ships, trains, trucks and customs checks no longer depend on where containers stand, so different plans for the
+  same day can be compared.
+
+### Fixed
+- Long names of jobs no longer make the panel on the left too wide.
+- Build packages no longer contain installers of older versions.
+
 ## [0.1.0-dev.2] - 2026-12-24
 
 First preview. It shows the terminal and a simulated day, storage suggestions follow later.
