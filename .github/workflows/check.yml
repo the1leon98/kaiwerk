@@ -38,6 +38,9 @@ jobs:
           npx.cmd playwright install chromium
           npm.cmd run test:ui
         working-directory: apps/desktop
+      # The cached folder can still hold the installer of an older version.
+      - name: Remove old installers
+        run: if (Test-Path target/release/bundle) { Remove-Item target/release/bundle -Recurse -Force }
       - name: Build Windows app
         run: npx.cmd tauri build
         working-directory: apps/desktop
