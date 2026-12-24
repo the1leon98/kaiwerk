@@ -1,0 +1,16 @@
+[package]
+name = "kaiwerk-core"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+description = "Terminal model of KAIWERK: layout, containers, yard rules and demo data."
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
