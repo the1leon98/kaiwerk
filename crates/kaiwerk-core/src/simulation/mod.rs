@@ -8,6 +8,7 @@ mod landside;
 mod roads;
 pub mod traffic;
 
+use crate::angle::Angle;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -1252,7 +1253,7 @@ fn ship_key(t: f64, x: f64, z: f64) -> Key {
 }
 
 fn sail(from: Key, x: f64, z: f64, speed: f64) -> Key {
-    let way = (x - from.at.x).hypot(z - from.at.z);
+    let way = (x - from.at.x).distance(z - from.at.z);
     ship_key(from.t + way / speed, x, z)
 }
 

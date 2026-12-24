@@ -37,3 +37,4 @@ All notable changes to KAIWERK are listed here.
 
 ### Fixed
 - Ships no longer overlap while they berth or leave.
+- The simulated day is the same on every operating system.

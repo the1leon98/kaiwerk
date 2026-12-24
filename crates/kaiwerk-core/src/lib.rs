@@ -3,6 +3,7 @@
 //! This crate is the single source of truth for terminal data. The user interface
 //! only displays what this crate returns.
 
+mod angle;
 pub mod container;
 pub mod demo;
 pub mod fleet;

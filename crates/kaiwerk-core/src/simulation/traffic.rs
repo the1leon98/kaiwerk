@@ -3,6 +3,7 @@
 //! A trip is planned as a whole. It starts as soon as its way is free from the first to the last
 //! metre, so vehicles wait at their place and not in the middle of the road.
 
+use crate::angle::Angle;
 use std::f64::consts::PI;
 
 use super::Key;
@@ -64,7 +65,7 @@ pub struct Footprint {
 impl Footprint {
     fn new(x: f64, z: f64, heading: f64, from: f64, to: f64, half_width: f64) -> Self {
         let middle = f64::midpoint(from, to);
-        let (sin, cos) = heading.sin_cos();
+        let (sin, cos) = heading.sine_cosine();
         Self {
             x: x + sin * middle,
             z: z + cos * middle,
@@ -111,8 +112,8 @@ pub fn between(a: &Key, b: &Key, share: f64) -> Key {
         (0.0, share)
     } else {
         // Shorter chord of the same circle, turned back by the part that is still missing.
-        let part = (turn * share / 2.0).sin() / (turn / 2.0).sin();
-        let (sin, cos) = ((share - 1.0) * turn / 2.0).sin_cos();
+        let part = (turn * share / 2.0).sine() / (turn / 2.0).sine();
+        let (sin, cos) = ((share - 1.0) * turn / 2.0).sine_cosine();
         (sin * part, cos * part)
     };
     Key {
@@ -146,23 +147,23 @@ pub fn pose(keys: &[Key], t: f64) -> Key {
 fn bend(a: &Key, b: &Key) -> (f64, f64) {
     let axle = |key: &Key| {
         (
-            key.at.x - key.heading.sin() * AXLES,
-            key.at.z - key.heading.cos() * AXLES,
+            key.at.x - key.heading.sine() * AXLES,
+            key.at.z - key.heading.cosine() * AXLES,
         )
     };
     let ((ax, az), (bx, bz)) = (axle(a), axle(b));
     let (dx, dz) = (bx - ax, bz - az);
     let turn = b.heading - a.heading;
-    let chord = dx.hypot(dz);
+    let chord = dx.distance(dz);
     if chord < 1e-6 {
         return (0.0, 0.0);
     }
     let middle = f64::midpoint(a.heading, b.heading);
-    let sign = (dx * middle.sin() + dz * middle.cos()).signum();
+    let sign = (dx * middle.sine() + dz * middle.cosine()).signum();
     let length = if turn.abs() < 1e-6 {
         chord
     } else {
-        chord * (turn / 2.0) / (turn / 2.0).sin()
+        chord * (turn / 2.0) / (turn / 2.0).sine()
     };
     (sign * turn / length, length)
 }
@@ -200,7 +201,7 @@ pub fn joint_angle(keys: &[Key], t: f64) -> f64 {
             break;
         }
     }
-    ((JOINT + AXLES) * sum / STEERING).atan()
+    ((JOINT + AXLES) * sum / STEERING).arc_tangent()
 }
 
 /// Ground covered by a vehicle: one rectangle, or two for trailer and tractor.
@@ -210,7 +211,7 @@ pub fn footprints(build: Build, keys: &[Key], t: f64) -> Vec<Footprint> {
     match build {
         Build::Carrier => vec![Footprint::new(x, z, heading, -7.4, 7.4, 1.5)],
         Build::Truck => {
-            let (sin, cos) = heading.sin_cos();
+            let (sin, cos) = heading.sine_cosine();
             let front = heading + joint_angle(keys, t);
             vec![
                 Footprint::new(x, z, heading, -6.4, 6.2, 1.3),
@@ -250,7 +251,7 @@ impl Route {
             .parts
             .iter()
             .flat_map(|part| part.windows(2))
-            .map(|pair| (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1))
+            .map(|pair| (pair[1].0 - pair[0].0).distance(pair[1].1 - pair[0].1))
             .sum();
         length + self.parts.len() as f64 * 40.0
     }
@@ -268,8 +269,9 @@ fn turned(from: f64, to: f64) -> f64 {
 
 /// Lines and arcs of one part, and its direction at the start.
 fn pieces(points: &[(f64, f64)], radius: f64) -> (f64, Vec<Piece>) {
-    let direction = |i: usize| (points[i + 1].0 - points[i].0).atan2(points[i + 1].1 - points[i].1);
-    let length = |i: usize| (points[i + 1].0 - points[i].0).hypot(points[i + 1].1 - points[i].1);
+    let direction =
+        |i: usize| (points[i + 1].0 - points[i].0).direction(points[i + 1].1 - points[i].1);
+    let length = |i: usize| (points[i + 1].0 - points[i].0).distance(points[i + 1].1 - points[i].1);
     let mut list = Vec::new();
     let mut cut = 0.0;
     for i in 0..points.len() - 1 {
@@ -278,7 +280,7 @@ fn pieces(points: &[(f64, f64)], radius: f64) -> (f64, Vec<Piece>) {
         } else {
             0.0
         };
-        let corner = radius * (turn.abs() / 2.0).tan();
+        let corner = radius * (turn.abs() / 2.0).tangent();
         let line = length(i) - cut - corner;
         debug_assert!(line > -0.01, "corner too tight: {points:?}");
         if line > 0.01 {
@@ -300,7 +302,7 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
     let (mut heading, mut t) = (from.heading, from.t);
     for part in &route.parts {
         let (start, list) = pieces(part, build.radius());
-        let forward = (start - heading).cos() > 0.0;
+        let forward = (start - heading).cosine() > 0.0;
         let slow = !forward && build == Build::Truck;
         let top = if slow {
             route.speed.min(BACKING_SPEED)
@@ -311,9 +313,9 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
         let side = if forward { 0.0 } else { PI };
         let mut push = |t: f64, x: f64, z: f64, heading: f64| {
             let at = Point {
-                x: x + heading.sin() * axles,
+                x: x + heading.sine() * axles,
                 y: 0.0,
-                z: z + heading.cos() * axles,
+                z: z + heading.cosine() * axles,
             };
             keys.push(Key { t, at, heading });
         };
@@ -321,9 +323,9 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
             match *piece {
                 Piece::Arc(length, turn) => {
                     let direction = heading + side + turn / 2.0;
-                    let chord = length * (turn / 2.0).sin() / (turn / 2.0);
-                    x += direction.sin() * chord;
-                    z += direction.cos() * chord;
+                    let chord = length * (turn / 2.0).sine() / (turn / 2.0);
+                    x += direction.sine() * chord;
+                    z += direction.cosine() * chord;
                     heading += turn;
                     t += length / corner;
                     push(t, x, z, heading);
@@ -343,8 +345,8 @@ pub fn follow(build: Build, from: Key, route: &Route) -> Vec<Key> {
                         (down, f64::midpoint(v1, peak)),
                     ] {
                         if way > 0.01 {
-                            x += (heading + side).sin() * way;
-                            z += (heading + side).cos() * way;
+                            x += (heading + side).sine() * way;
+                            z += (heading + side).cosine() * way;
                             t += way / speed;
                             push(t, x, z, heading);
                         }
@@ -436,7 +438,7 @@ fn passages(vehicle: usize, build: Build, keys: &[Key]) -> Vec<Passage> {
     let mut lists: [Vec<Passage>; 2] = [Vec::new(), Vec::new()];
     for pair in keys.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        let way = (b.at.x - a.at.x).hypot(b.at.z - a.at.z);
+        let way = (b.at.x - a.at.x).distance(b.at.z - a.at.z);
         let turn = (b.heading - a.heading).abs();
         let steps = (way / 3.0).max(turn / 0.12).ceil().max(1.0);
         for step in 0..steps as usize {

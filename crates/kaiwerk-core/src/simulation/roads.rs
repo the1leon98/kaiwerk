@@ -4,6 +4,7 @@
 //! their place, stop and back in. To turn around they back into a free turning bay.
 
 use super::traffic::{AXLES, Build, Route};
+use crate::angle::Angle;
 use crate::geometry::{DRIVE_LANES, FAR, GATE, LANES_IN, LANES_OUT, QUAY_LANE, RAIL_LANE};
 use crate::geometry::{SCANNER, SCANNER_LANE, WATERSIDE};
 
@@ -192,7 +193,7 @@ pub fn quay_to_yard(x: f64, to: f64) -> Route {
         let lane = DRIVE_LANES[usize::from(direction > 0.0)];
         for start in [direction, -direction] {
             // The lane is reached at an angle of 40 degrees.
-            let slope = (lane - QUAY_LANE) / 40f64.to_radians().tan();
+            let slope = (lane - QUAY_LANE) / 40f64.to_radians().tangent();
             let merged = x + start * (MERGE_START + slope);
             let ready = merged + start * MERGE_START;
             if (to - ready) * direction < CARRIER {

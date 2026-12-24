@@ -1,6 +1,7 @@
 //! The warehouse in which containers are unpacked. Driverless forklifts bring the pallets of a
 //! container to the racks and later to the doors on the other side.
 
+use crate::angle::Angle;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use serde::Serialize;
@@ -189,7 +190,7 @@ impl Warehouse {
     /// Drives to a point and turns on the way.
     fn go(&mut self, forklift: usize, x: f64, y: f64, z: f64, heading: f64) {
         let last = self.last(forklift);
-        let way = (x - last.at.x).hypot(z - last.at.z) / SPEED + (y - last.at.y).abs() / 0.8;
+        let way = (x - last.at.x).distance(z - last.at.z) / SPEED + (y - last.at.y).abs() / 0.8;
         let turn = (heading - last.heading).abs() * 1.2;
         self.forklifts[forklift].push(Key {
             t: last.t + way.max(turn).max(0.5),
