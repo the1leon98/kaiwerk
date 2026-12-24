@@ -37,17 +37,18 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 
 These images come from the running Windows app with simulated demo data.
 
-![Overview of the terminal with free positions in blue](docs/screenshots/s01-overview.png)
+![Terminal on black with two ships, cranes and glowing routes](docs/screenshots/s02-overview.png)
 
-*Overview – 3,515 containers in eight blocks. The stronger the blue, the more tiers are free.*
+*Overview – every glowing line leads from a moving container to its target. Blue comes from a ship, violet
+goes to a ship, green belongs to a truck and red is an extra move.*
 
-![A selected container with details](docs/screenshots/s01-details.png)
+![A selected container hanging from a crane with its route](docs/screenshots/s02-follow.png)
 
-*Details – the selected container stays visible inside its stack. Red containers leave soon but are covered.*
+*Details – a selected container shows where it comes from and where it goes. The camera can follow it.*
 
-![Dark appearance in English](docs/screenshots/s01-dark.png)
+![Light appearance](docs/screenshots/s02-light.png)
 
-*Dark appearance and English interface.*
+*Light appearance.*
 
 ## Architecture
 
