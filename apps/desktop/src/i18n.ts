@@ -2,7 +2,9 @@ export type Language = 'de' | 'en';
 
 const de = {
   simulated: 'Simulierte Daten',
-  simulatedHint: 'Erfundenes Terminal ohne Verbindung zu einem echten Hafen',
+  simulatedHint:
+    'Die Anordnung folgt dem Terminal Altenwerder in Hamburg. Alle Schiffe, Container und Abläufe sind erfunden, es gibt keine Verbindung zum echten Terminal.',
+  mapCredit: 'Karte © OpenStreetMap-Mitwirkende',
   search: 'Containernummer suchen',
   notFound: 'Kein Container mit dieser Nummer im Terminal',
   toDark: 'Dunkle Darstellung',
@@ -99,7 +101,7 @@ const de = {
     'Container werden an den Toren ausgepackt. Die Ware steht auf Paletten im Regal, bis der Empfänger sie abholt. Klicke auf eine Palette für Details.',
   aboutdepot:
     'Leere Container werden geprüft und gelagert, bis ein Schiff, Zug oder Lkw sie braucht.',
-  aboutrail: 'Zwei Kräne heben Container zwischen Zügen und Zugmaschinen um.',
+  aboutrail: 'Vier Kräne heben Container zwischen Zügen und Zugmaschinen um.',
   aboutgate:
     'Lkw melden sich vorher an. Kameras lesen Nummer und Zustand, erst dann öffnet die Schranke.',
   factWaiting: 'Warten auf Zollfreigabe',
@@ -118,7 +120,6 @@ const de = {
   goodsInside: 'Waren im Lagerhaus',
   noShips: 'Zurzeit liegt kein Schiff am Kai.',
   noTrains: 'Zurzeit steht kein Zug am Gleis.',
-  shipmegamax: 'Größtes Containerschiff',
   shipforward: 'Großes Containerschiff, Brücke am Bug',
   shipwidebeam: 'Breites Containerschiff',
   shipregional: 'Mittleres Containerschiff',
@@ -224,7 +225,9 @@ export type TextKey = keyof typeof de;
 
 const en: Record<TextKey, string> = {
   simulated: 'Simulated data',
-  simulatedHint: 'Invented terminal without a connection to a real port',
+  simulatedHint:
+    'The layout follows Container Terminal Altenwerder in Hamburg. All ships, containers and operations are invented, there is no connection to the real terminal.',
+  mapCredit: 'Map © OpenStreetMap contributors',
   search: 'Search container number',
   notFound: 'No container with this number in the terminal',
   toDark: 'Dark appearance',
@@ -320,7 +323,7 @@ const en: Record<TextKey, string> = {
   aboutwarehouse:
     'Containers are unpacked at the doors. The goods stay on pallets in the racks until the receiver collects them. Click a pallet for details.',
   aboutdepot: 'Empty containers are checked and stored until a ship, train or truck needs them.',
-  aboutrail: 'Two cranes move containers between trains and tractors.',
+  aboutrail: 'Four cranes move containers between trains and tractors.',
   aboutgate:
     'Trucks register in advance. Cameras read number and condition, only then the barrier opens.',
   factWaiting: 'Waiting for customs clearance',
@@ -339,7 +342,6 @@ const en: Record<TextKey, string> = {
   goodsInside: 'Goods in the warehouse',
   noShips: 'No ship at the quay right now.',
   noTrains: 'No train at the tracks right now.',
-  shipmegamax: 'Ultra large container ship',
   shipforward: 'Large container ship, bridge at the bow',
   shipwidebeam: 'Wide container ship',
   shipregional: 'Medium container ship',

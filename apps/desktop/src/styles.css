@@ -466,6 +466,7 @@ input {
   top: 50%;
   right: 16px;
   display: grid;
+  grid-template-columns: repeat(2, auto);
   gap: 2px;
   padding: 4px;
   background: var(--surface);
@@ -489,6 +490,11 @@ input {
   border: 0;
   border-radius: 10px;
   cursor: pointer;
+}
+
+.blocks button:first-child {
+  grid-column: 1 / -1;
+  width: 100%;
 }
 
 .blocks button:hover {
@@ -515,7 +521,7 @@ input {
 .detail {
   position: absolute;
   top: 72px;
-  right: 80px;
+  right: 122px;
   max-height: calc(100% - 144px);
   overflow-y: auto;
   width: 288px;
@@ -777,7 +783,9 @@ input {
 }
 
 .hint {
+  display: grid;
   margin-left: auto;
+  text-align: right;
 }
 
 .message {

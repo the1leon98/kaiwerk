@@ -2,10 +2,14 @@ import { beam, box, cylinder, merge, railing, type Model } from './shapes';
 
 /** Height of the trolley rails of a quay crane. */
 export const QUAY_TROLLEY = 46.4;
-/** The boom reaches over the widest ship. */
-const BOOM = [-74, 44] as const;
+/** Rails of the newest cranes of Altenwerder: 35 m apart, 61 m reach and 24.5 m behind them. */
 const SEA_LEG = 5;
-const LAND_LEG = 29;
+const LAND_LEG = 40;
+const BOOM = [SEA_LEG - 63, LAND_LEG + 24.5] as const;
+const SPAN = LAND_LEG - SEA_LEG - 1;
+const MIDDLE = (SEA_LEG + LAND_LEG) / 2;
+/** Middle of the machine house. */
+const HOUSE = LAND_LEG + 6;
 const SIDES = [-1, 1] as const;
 
 /** Crane at the quay. It drives along x, its boom reaches over the ship. */
@@ -28,8 +32,8 @@ export function quayCraneFrame(): Model {
   }
   for (const side of SIDES) {
     const x = side * 9;
-    paint.push(box([1.4, 1.7, 23], [x, 14, 17], 0.92));
-    paint.push(box([1.2, 1.4, 23], [x, 47.4, 17], 0.92));
+    paint.push(box([1.4, 1.7, SPAN], [x, 14, MIDDLE], 0.92));
+    paint.push(box([1.2, 1.4, SPAN], [x, 47.4, MIDDLE], 0.92));
     paint.push(beam([x, 14.6, LAND_LEG - 0.5], [x, 46.8, SEA_LEG + 0.5], 0.85, 0.9));
 
     // Twin girder of the boom with a walkway.
@@ -43,11 +47,11 @@ export function quayCraneFrame(): Model {
     // Tower with the bars that hold the boom.
     paint.push(beam([side * 8.6, 48, SEA_LEG], [side * 1.9, 76, SEA_LEG + 2], 1.15));
     paint.push(beam([side * 8.6, 48, LAND_LEG], [side * 1.9, 76, SEA_LEG + 2], 0.75, 0.92));
-    for (const z of [-32, -68]) {
+    for (const z of [-26, -54]) {
       paint.push(beam([side * 1.9, 75.6, SEA_LEG + 1], [girder, 50.5, z], 0.36, 0.95));
     }
     lamps.push(box([0.9, 0.3, 0.9], [side * 5.2, 48.4, -30]));
-    lamps.push(box([0.9, 0.3, 0.9], [side * 5.2, 48.4, 14]));
+    lamps.push(box([0.9, 0.3, 0.9], [side * 5.2, 48.4, MIDDLE]));
   }
   paint.push(
     box([5, 1.2, 1.2], [0, 76, SEA_LEG + 2]),
@@ -58,19 +62,21 @@ export function quayCraneFrame(): Model {
   }
 
   // Machine house with vents.
-  paint.push(box([9, 4.8, 13], [0, 53.4, 30], 1.06), box([9.6, 0.4, 13.6], [0, 56, 30], 0.7));
-  for (const z of [26, 29, 32]) dark.push(box([9.1, 1.4, 1.8], [0, 54, z], 0.7));
-  paint.push(...railing([-4.8, 56.2, 23.6], [4.8, 56.2, 23.6], 0.85));
+  paint.push(box([9, 4.8, 16], [0, 53.4, HOUSE], 1.06), box([9.6, 0.4, 16.6], [0, 56, HOUSE], 0.7));
+  for (const z of [HOUSE - 5, HOUSE, HOUSE + 5]) dark.push(box([9.1, 1.4, 1.8], [0, 54, z], 0.7));
+  paint.push(...railing([-4.8, 56.2, HOUSE - 8], [4.8, 56.2, HOUSE - 8], 0.85));
 
   // Stairs up one leg, on the side of the water, so they are not in the way of vehicles.
   for (let level = 0; level < 8; level += 1) {
     const y = 3 + level * 5.5;
-    const [from, to] = level % 2 === 0 ? [27.4, 23] : [23, 27.4];
+    const [from, to] =
+      level % 2 === 0 ? [LAND_LEG - 1.6, LAND_LEG - 6] : [LAND_LEG - 6, LAND_LEG - 1.6];
     paint.push(beam([10.9, y, from], [10.9, y + 5.5, to], 0.45, 0.72));
     paint.push(box([1.7, 0.18, 1.6], [10.6, y + 5.5, to], 0.7));
     paint.push(...railing([11.4, y + 5.5, to - 0.8], [11.4, y + 5.5, to + 0.8], 0.85));
   }
-  for (const z of [27.6, 22.4]) paint.push(box([0.24, 45, 0.24], [11.4, 25, z], 0.72));
+  for (const z of [LAND_LEG - 1.4, LAND_LEG - 6.6])
+    paint.push(box([0.24, 45, 0.24], [11.4, 25, z], 0.72));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }
 

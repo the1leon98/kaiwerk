@@ -29,8 +29,8 @@ export function storehouseShell({ warehouse, warehouseDoors }: Geometry): Model 
     ),
   );
   for (let x = left + 9; x < right; x += 16) {
-    paint.push(box([5, 1, 74], [x, HALL_HEIGHT + 1.2, (front + back) / 2], 1.1));
-    dark.push(box([4.2, 0.1, 72], [x, HALL_HEIGHT + 1.75, (front + back) / 2], 0.9));
+    paint.push(box([5, 1, back - front - 28], [x, HALL_HEIGHT + 1.2, (front + back) / 2], 1.1));
+    dark.push(box([4.2, 0.1, back - front - 30], [x, HALL_HEIGHT + 1.75, (front + back) / 2], 0.9));
   }
   // Wall above the doors on the side of the road and on the other side.
   for (const z of [back, front])
@@ -54,15 +54,6 @@ export function storehouseShell({ warehouse, warehouseDoors }: Geometry): Model 
     for (const side of SIDES)
       dark.push(box([0.6, 4.4, 0.7], [x + side * 2.1, 2.6, back + 0.5], 0.6));
     lamps.push(box([1.6, 0.2, 0.2], [x, 4.85, back + 1.9]));
-  }
-  // Trailers of the receivers wait at the other side.
-  for (let i = 0; i < 4; i += 1) {
-    const x = left + 14 + i * 28;
-    paint.push(box([2.55, 2.9, 13.4], [x, 2.7, front - 7.4], 1.3 - i * 0.18));
-    paint.push(box([2.4, 0.3, 13], [x, 1.1, front - 7.4], 0.6));
-    for (const z of [-10.6, -11.9, -4]) {
-      for (const side of SIDES) dark.push(cylinder('x', 0.5, 0.5, [x + side, 0.5, front + z], 0.5));
-    }
   }
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }

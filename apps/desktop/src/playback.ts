@@ -1,3 +1,4 @@
+import { trackPoint } from './site';
 import {
   baysOf,
   jobGroup,
@@ -266,7 +267,9 @@ export class Playback {
     if (place.type === 'area') return { ...place.at, heading: place.heading };
     if (place.type === 'train') {
       const train = this.trainPose(place.train);
-      return train && { ...train, x: train.x + place.at.x, y: place.at.y };
+      if (!train) return null;
+      const { x, z, turn } = trackPoint(train.z, train.x + place.at.x);
+      return { x, y: place.at.y, z, heading: train.heading + turn };
     }
     if (place.type !== 'ship') return null;
     const ship = this.shipPose(place.ship);
@@ -284,6 +287,7 @@ export class Playback {
     return this.visitPose(this.demo.day.ships[index]);
   }
 
+  /** The middle of a train, as if its track was straight. See `trackPoint`. */
   trainPose(index: number): Pose | null {
     return this.visitPose(this.demo.day.trains[index]);
   }

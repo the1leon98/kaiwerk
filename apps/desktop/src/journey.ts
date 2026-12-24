@@ -1,4 +1,4 @@
-import type { Stage } from './model';
+import { isAtWarehouse, type Stage } from './model';
 import type { Playback } from './playback';
 
 /** Parts of the port that the view can switch between. */
@@ -70,11 +70,15 @@ export function areaOf(playback: Playback, container: number): Area | 'road' | n
     }
   }
   if (pose.z < geometry.waterside - 6) return 'quay';
-  if (pose.x < geometry.gate + 40) return 'gate';
+  if (pose.x < Math.max(...geometry.lanesOut) + 10) return 'gate';
+  if (isAtWarehouse(geometry, pose)) return 'warehouse';
+  if (pose.z > geometry.behindRail - 25) return 'road';
   if (pose.z > geometry.railLane - 6) return 'rail';
+  const customs = Math.min(...geometry.inspectionDoors) - 14;
+  if (pose.z > geometry.scannerLane - 8 && pose.x > customs && pose.x < geometry.scanner[0] + 10) {
+    return 'customs';
+  }
   if (pose.z > geometry.landside + 6) return 'road';
-  if (pose.x > geometry.warehouse[0] - 6) return 'warehouse';
-  if (pose.x > geometry.scanner[0] - 24) return 'customs';
   const depot = playback.demo.start.layout.blocks.findIndex(({ kind }) => kind === 'depot');
   const center = geometry.blockCenters[depot];
   return center !== undefined && Math.abs(pose.x - center) < 16 ? 'depot' : 'yard';
@@ -147,8 +151,8 @@ export function areaFacts(playback: Playback): AreaFacts {
     }
     const place = playback.place(container);
     if (place.type !== 'area' || playback.moveOf(container) !== null) return;
-    if (place.at.x > start.geometry.warehouse[0]) facts.unpacking += 1;
-    else if (place.at.z < start.geometry.resultZ - 5) facts.inspection += 1;
+    if (isAtWarehouse(start.geometry, place.at)) facts.unpacking += 1;
+    else if (start.geometry.inspectionDoors.includes(place.at.x)) facts.inspection += 1;
     else facts.xray += 1;
   });
   const { racks, lots, carries } = day.warehouse;

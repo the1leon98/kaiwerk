@@ -16,7 +16,7 @@ export function placeText(t: Translate, playback: Playback, place: Place): strin
     case 'area': {
       const door = start.geometry.warehouseDoors.indexOf(place.at.x);
       if (door >= 0) return t('placeWarehouse', { door: door + 1 });
-      return t(place.at.x >= start.geometry.scanner[0] ? 'placeCustoms' : 'placearea');
+      return t(place.at.z === start.geometry.resultZ ? 'placeCustoms' : 'placearea');
     }
   }
 }

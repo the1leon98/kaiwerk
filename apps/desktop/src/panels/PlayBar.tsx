@@ -49,7 +49,10 @@ export function PlayBar({ t, summary, playing, speed, onPlaying, onSpeed, onRest
       <button type="button" className="button" onClick={onRestart}>
         {t('restart')}
       </button>
-      <span className="muted small hint">{t(summary.finished ? 'dayDone' : 'sceneHelp')}</span>
+      <span className="muted small hint">
+        <span>{t(summary.finished ? 'dayDone' : 'sceneHelp')}</span>
+        <span>{t('mapCredit')}</span>
+      </span>
     </div>
   );
 }

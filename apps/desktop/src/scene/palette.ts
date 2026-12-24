@@ -6,8 +6,10 @@ export interface Palette {
   background: string;
   water: string;
   ground: string;
-  /** Walls of the quay and the road outside. */
+  /** Walls of the quay and the land around the terminal. */
   quay: string;
+  grass: string;
+  road: string;
   /** Edge of the terminal. */
   rim: string;
   marking: string;
@@ -43,7 +45,9 @@ export const PALETTES: Record<Theme, Palette> = {
     background: '#020306',
     water: '#070b13',
     ground: '#4a5261',
-    quay: '#3a414e',
+    quay: '#1f242d',
+    grass: '#1f2a25',
+    road: '#2c323d',
     rim: '#2f3d5c',
     marking: '#aab4c6',
     steel: '#b9c3d2',
@@ -78,7 +82,9 @@ export const PALETTES: Record<Theme, Palette> = {
     background: '#e4e6e9',
     water: '#b4b9c1',
     ground: '#d6d8dc',
-    quay: '#a9adb5',
+    quay: '#bfc3c9',
+    grass: '#b7c0b6',
+    road: '#c0c3c9',
     rim: '#8d929b',
     marking: '#ffffff',
     steel: '#5b606a',

@@ -1,45 +1,72 @@
 import type { Geometry } from '../model';
+import { SITE, trackPoint, type Outline } from '../site';
+import { ribbon } from './outline';
 import { box, cylinder, merge, profile, railing, type Model } from './shapes';
 
 /** Distance of the front crane rail from the lane where trucks stop. */
 export const RAIL_CRANE_FRONT = 4.8;
+/** Distance of the two crane rails. The cranes reach over the last track with their girders. */
+export const RAIL_CRANE_SPAN = 41;
 const SIDES = [-1, 1] as const;
+/** Where the tracks end in the south, and how far trains can be seen in the north. */
+const END = 560;
+const NORTH = -1500;
+/** From here on the tracks run together, so the switches are drawn without sleepers. */
+const STRAIGHT = -165;
 
 /** Tracks with sleepers, crane rails and a buffer stop at the closed end. */
-export function railwaySite({ tracks, railLane, quayHalf }: Geometry): Model {
+export function railwaySite({ tracks, railLane }: Geometry): Model {
   const paint = [];
   const dark = [];
   const lamps = [];
-  const [from, to] = [-150, quayHalf + 700];
-  const length = to - from;
+  const middle = (END + STRAIGHT) / 2;
   for (const z of tracks) {
-    dark.push(box([length, 0.12, 3.6], [(from + to) / 2, 0.06, z], 1.4));
+    dark.push(box([END - STRAIGHT, 0.12, 3.6], [middle, 0.06, z], 1.4));
     for (const side of SIDES)
-      paint.push(box([length, 0.18, 0.09], [(from + to) / 2, 0.24, z + side * 0.72], 1.5));
-    for (let x = from + 1; x < quayHalf + 34; x += 1.6)
+      paint.push(box([END - STRAIGHT, 0.18, 0.09], [middle, 0.24, z + side * 0.72], 1.5));
+    for (let x = STRAIGHT + 1; x < END; x += 1.6)
       paint.push(box([0.28, 0.1, 2.5], [x, 0.14, z], 0.55));
     paint.push(
-      box([0.8, 1.5, 2.8], [from, 0.9, z], 1.1),
-      box([2, 0.3, 0.3], [from - 1, 0.5, z], 0.7),
+      box([0.8, 1.5, 2.8], [END, 0.9, z], 1.1),
+      box([2, 0.3, 0.3], [END + 1, 0.5, z], 0.7),
     );
-    lamps.push(box([0.1, 0.3, 0.3], [from + 0.45, 1.8, z]));
+    lamps.push(box([0.1, 0.3, 0.3], [END - 0.45, 1.8, z]));
+    const way: Outline = [];
+    for (let x = STRAIGHT; x > NORTH; x -= 8) {
+      const point = trackPoint(z, x);
+      way.push([point.x, point.z]);
+    }
+    addTrack(paint, dark, way, 0.12);
   }
-  const last = tracks.at(-1) ?? 0;
-  for (const z of [railLane + RAIL_CRANE_FRONT, last + 4])
-    paint.push(box([460, 0.12, 0.3], [60, 0.08, z], 1.4));
-  // Signals and a small building for the shunters.
+  for (const way of [...SITE.rails, ...SITE.yardRails]) addTrack(paint, dark, way, 0.06);
+  const front = railLane + RAIL_CRANE_FRONT;
+  for (const z of [front, front + RAIL_CRANE_SPAN])
+    paint.push(box([680, 0.12, 0.3], [205, 0.08, z], 1.4));
+  // Signals in front of the switches.
   for (const z of tracks) {
-    paint.push(cylinder('y', 0.1, 4.6, [quayHalf - 360, 2.3, z + 2.4], 1.2, 8));
-    dark.push(box([0.3, 1, 0.5], [quayHalf - 360, 4.4, z + 2.4], 0.8));
-    lamps.push(box([0.1, 0.24, 0.24], [quayHalf - 359.8, 4.6, z + 2.4]));
+    paint.push(cylinder('y', 0.1, 4.6, [STRAIGHT + 20, 2.3, z + 2.2], 1.2, 8));
+    dark.push(box([0.3, 1, 0.5], [STRAIGHT + 20, 4.4, z + 2.2], 0.8));
+    lamps.push(box([0.1, 0.24, 0.24], [STRAIGHT + 20.2, 4.6, z + 2.2]));
   }
-  paint.push(
-    box([18, 4, 7], [-172, 2, tracks[1] ?? 0], 1.2),
-    box([19, 0.4, 8], [-172, 4.2, tracks[1] ?? 0], 0.8),
-  );
-  for (let x = -178; x <= -166; x += 3)
-    lamps.push(box([1.8, 1.3, 0.1], [x, 2.2, (tracks[1] ?? 0) - 3.55]));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
+}
+
+type Parts = ReturnType<typeof box>[];
+
+/** Two rails on ballast along any line. */
+function addTrack(paint: Parts, dark: Parts, way: Outline, height: number): void {
+  dark.push(ribbon(way, 3.4, height));
+  for (const side of SIDES) paint.push(ribbon(shifted(way, side * 0.72), 0.14, height + 0.12));
+}
+
+/** The same line, moved to its side. */
+function shifted(way: Outline, distance: number): Outline {
+  return way.map(([x, z], index) => {
+    const [ax, az] = way[index - 1] ?? [x, z];
+    const [bx, bz] = way[index + 1] ?? [x, z];
+    const length = Math.hypot(bx - ax, bz - az) || 1;
+    return [x + ((bz - az) / length) * distance, z - ((bx - ax) / length) * distance];
+  });
 }
 
 function bogie(x: number) {
@@ -48,21 +75,28 @@ function bogie(x: number) {
   );
 }
 
-/** Wagons and engine along x. The engine is at the open end of the tracks. */
-export function train(wagons: number, pitch: number): Model {
+/** One wagon along x. */
+export function wagon(pitch: number): Model {
   const paint = [];
-  const dark = [];
+  for (const side of SIDES) paint.push(box([pitch - 1, 0.4, 0.22], [0, 0.98, side * 1.05], 0.8));
+  for (let step = -2; step <= 2; step += 1)
+    paint.push(box([0.4, 0.22, 2.4], [step * 3, 1.02, 0], 0.75));
+  paint.push(box([1.4, 0.16, 0.24], [pitch / 2, 0.95, 0], 0.6));
+  return {
+    paint: merge(paint),
+    dark: merge([...bogie(-4.6), ...bogie(4.6)]),
+    lamps: merge([]),
+  };
+}
+
+/** Length of an engine with its couplings. */
+export const ENGINE = 20;
+
+/** Engine along x. */
+export function engine(): Model {
+  const paint = [];
   const lamps = [];
-  const half = (wagons * pitch) / 2;
-  for (let index = 0; index < wagons; index += 1) {
-    const x = -half + (index + 0.5) * pitch;
-    for (const side of SIDES) paint.push(box([pitch - 1, 0.4, 0.22], [x, 0.98, side * 1.05], 0.8));
-    for (let step = -2; step <= 2; step += 1)
-      paint.push(box([0.4, 0.22, 2.4], [x + step * 3, 1.02, 0], 0.75));
-    paint.push(box([1.4, 0.16, 0.24], [x + pitch / 2, 0.95, 0], 0.6));
-    dark.push(...bogie(x - 4.6), ...bogie(x + 4.6));
-  }
-  const engine = half + 10.5;
+  const dark = [...bogie(-5.4), ...bogie(5.4)];
   const body = profile(
     [
       [-1.5, 1.2],
@@ -75,18 +109,17 @@ export function train(wagons: number, pitch: number): Model {
     18,
     1.1,
   );
-  paint.push(body.translate(engine, 0, 0), box([18.6, 0.5, 2.8], [engine, 1.1, 0], 0.7));
-  dark.push(...bogie(engine - 5.4), ...bogie(engine + 5.4));
+  paint.push(body, box([18.6, 0.5, 2.8], [0, 1.1, 0], 0.7));
   for (const end of SIDES) {
-    dark.push(box([0.1, 1, 2.2], [engine + end * 9.02, 3.1, 0], 0.9));
-    for (const side of SIDES) lamps.push(box([0.1, 0.26, 0.4], [engine + end * 9.05, 1.8, side]));
+    dark.push(box([0.1, 1, 2.2], [end * 9.02, 3.1, 0], 0.9));
+    for (const side of SIDES) lamps.push(box([0.1, 0.26, 0.4], [end * 9.05, 1.8, side]));
   }
   for (const side of SIDES) {
-    paint.push(box([14, 0.35, 0.04], [engine, 2.1, side * 1.52], 1.8));
+    paint.push(box([14, 0.35, 0.04], [0, 2.1, side * 1.52], 1.8));
     for (const x of [-6, -3.5, -1, 1.5, 4])
-      dark.push(box([1.4, 0.7, 0.05], [engine + x, 3, side * 1.52], 0.7));
-    paint.push(...railing([engine - 8.6, 1.3, side * 1.6], [engine - 7.4, 1.3, side * 1.6], 1.2));
+      dark.push(box([1.4, 0.7, 0.05], [x, 3, side * 1.52], 0.7));
+    paint.push(...railing([-8.6, 1.3, side * 1.6], [-7.4, 1.3, side * 1.6], 1.2));
   }
-  paint.push(box([8, 0.3, 1.4], [engine, 4.25, 0], 0.8));
+  paint.push(box([8, 0.3, 1.4], [0, 4.25, 0], 0.8));
   return { paint: merge(paint), dark: merge(dark), lamps: merge(lamps) };
 }

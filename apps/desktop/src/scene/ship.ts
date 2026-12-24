@@ -15,7 +15,7 @@ import {
 } from './shapes';
 
 /*
- * Five types of container ships. Lengths, widths and the places of bridge and funnel follow real
+ * Four types of container ships. Lengths, widths and the places of bridge and funnel follow real
  * ships that sailed in 2026 and have called at Hamburg, see the README. Details are simplified.
  * Height zero is the top of the hatch covers.
  */
@@ -62,15 +62,6 @@ interface Look {
 }
 
 const LOOKS: Record<ShipType, Look> = {
-  // Two islands: bridge in front of the middle, funnel far behind it.
-  megamax: {
-    house: { z: 83.5, depth: 13, floors: 13, width: 27, steps: [], wings: 'closed' },
-    funnel: { z: -99.5, x: 0, depth: 19, width: 15, height: 34, casing: [44, 11], pipes: 5 },
-    lashing: 4,
-    boats: 'side',
-    deck: '#5b3f3a',
-    hulls: ['#3b5779', '#434b58'],
-  },
   // Bridge and cabins at the very front, slim funnel at the stern on the left side.
   forward: {
     house: { z: 143, depth: 13, floors: 10, width: 37, steps: [], wings: 'closed' },

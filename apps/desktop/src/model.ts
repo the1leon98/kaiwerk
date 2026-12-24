@@ -32,22 +32,45 @@ export interface Geometry {
   tier: number;
   yardStart: number;
   yardEnd: number;
-  width: number;
   blockCenters: number[];
   waterside: number;
   landside: number;
+  /** Lanes of a transfer area, counted from the middle of its block. */
+  transferLanes: number[];
+  /** Distance of the rails of a block crane, and their ends. */
+  craneGauge: number;
+  craneTrack: [number, number];
   road: number;
+  /** Distance of a lane from the middle of its road. */
+  lane: number;
   quayHalf: number;
+  /** Rails of the quay cranes, and the lane below their back part. */
+  quayRails: [number, number];
+  quayLane: number;
+  driveLanes: [number, number];
   /** Places in front of the yard where transport vehicles wait, given as x. */
   parking: number[];
-  /** Bays next to the road where trucks turn around, given as x. */
-  turningBays: number[];
+  parkingZ: number;
+  /** Gap between the blocks where trucks turn around, given as x. */
+  turningBay: number;
   /** Parking places of the tractors as x and z. */
   depot: [number, number][];
-  /** Trucks stop here at the gate, given as x. */
-  gate: number;
+  /** Trucks stop here at the entrance and at the exit, given as z. */
+  gates: [number, number];
+  /** Lanes of the gates, given as x. */
   lanesIn: number[];
   lanesOut: number[];
+  /** Lanes of the public road, given as z. */
+  publicRoad: [number, number];
+  /** Both lanes of the public road bend at the first `x`. Trucks appear at the second one. */
+  publicWay: [[number, number], [number, number]];
+  /** End of the public road as z. */
+  publicEnd: number;
+  /** Way around the check in front of the terminal: down and up as x, and its end as z. */
+  pregateLoop: [number, number];
+  pregate: number;
+  forecourt: number;
+  /** Trucks drive through the X-ray tunnel from the south to the north. */
   scanner: [number, number];
   scannerLane: number;
   resultBays: number[];
@@ -58,6 +81,11 @@ export interface Geometry {
   warehouse: [number, number, number, number];
   warehouseDoors: number[];
   warehouseDock: number;
+  /** Roads around the railway and the halls: two at its end as x, one behind it as z. */
+  aroundRail: [number, number];
+  behindRail: number;
+  betweenHalls: number;
+  behindHall: number;
   railLane: number;
   tracks: number[];
   train: number;
@@ -107,7 +135,7 @@ export interface Move {
   keys: Key[];
 }
 
-export type ShipType = 'megamax' | 'forward' | 'widebeam' | 'regional' | 'feeder';
+export type ShipType = 'forward' | 'widebeam' | 'regional' | 'feeder';
 
 export interface ShipClass {
   kind: ShipType;
@@ -262,6 +290,11 @@ export function perJobGroup<T>(create: (group: JobGroup) => T): Record<JobGroup,
 
 export function jobGroup(kind: MoveKind): JobGroup {
   return kind === 'delivery' || kind === 'pickup' ? 'truck' : kind;
+}
+
+/** Containers rest at customs or at the doors of the warehouse behind the railway. */
+export function isAtWarehouse({ warehouse }: Geometry, at: Point): boolean {
+  return at.z > warehouse[2];
 }
 
 export function baysOf(container: ContainerInfo): number {

@@ -15,15 +15,29 @@ import {
 const SIDES = [-1, 1] as const;
 
 export interface Barrier {
-  /** Foot of the arm and direction in which it reaches over the lane. */
+  /** Foot of the arm, which reaches over the lane towards smaller `x`. */
+  x: number;
   z: number;
+  /** Where trucks stop in front of it, as z. */
+  gate: number;
+  lane: number;
   inbound: boolean;
 }
 
-export function barriers({ road, lanesIn, lanesOut }: Geometry): Barrier[] {
+/** Distance of a barrier from the place where trucks stop. */
+const BARRIER = 10.9;
+
+export function barriers({ gates, lanesIn, lanesOut }: Geometry): Barrier[] {
+  const create = (lane: number, gate: number, inbound: boolean): Barrier => ({
+    x: lane + 2.7,
+    z: gate + (inbound ? BARRIER : -BARRIER),
+    gate,
+    lane,
+    inbound,
+  });
   return [
-    ...lanesIn.map((lane) => ({ z: road + lane, inbound: true })),
-    ...lanesOut.map((lane) => ({ z: road + lane, inbound: false })),
+    ...lanesIn.map((lane) => create(lane, gates[0], true)),
+    ...lanesOut.map((lane) => create(lane, gates[1], false)),
   ];
 }
 
@@ -33,36 +47,50 @@ const GREEN = '#4f9a72';
 const BLACK = '#1b1e24';
 const SCREEN = '#6f93b8';
 
-/** Gate with camera portals, lanes under a roof and the house of guards and customs. */
-export function gateSite(geometry: Geometry): Model {
-  const { gate, road, lanesIn, lanesOut } = geometry;
+/** Lanes of one roof, given as z in its own directions: trucks drive in along x, or out against it. */
+interface Checkgate {
+  lanes: number[];
+  inbound: boolean;
+  /** Number of the first lane. */
+  first: number;
+}
+
+/** Both gates with roofs across their lanes, and the house of guards and customs. */
+export function gateSite({ gates, lanesIn, lanesOut }: Geometry): Model {
   const to = new Builder();
-  const lanes = [...lanesIn, ...lanesOut].map((lane) => road + lane);
-  const [low, high] = [Math.min(...lanes) - 4, Math.max(...lanes) + 4];
-
-  for (const x of [gate - 52, gate - 46, gate + 34]) addPortal(to, x, low, high, lanes);
-  lanesIn.forEach((lane, index) => addLane(to, gate, road + lane, true, index + 1));
-  lanesOut.forEach((lane, index) => addLane(to, gate, road + lane, false, index + 4));
-  for (const z of [road, road + 6.5, road + 12.5, road - 6.5, high - 0.6, low + 0.6]) {
-    addIsland(to, gate, z);
-  }
-  for (const z of [road, road + 6.5, road + 12.5]) addBooth(to, gate + 6, z);
-  addRoof(to, gate, low, high, road);
-  addHouse(to, gate + 2, high + 12);
-  addParking(to, gate - 12, high + 10.5);
-
-  // Fence on both sides of the gate, with a mesh between its posts.
-  for (let z = 150; z < low - 2; z += 3) {
-    to.paint.push(box([0.09, 2.3, 0.09], [gate + 2, 1.15, z], 1));
-  }
-  for (const y of [0.15, 0.6, 1.05, 1.5, 1.95, 2.25]) {
-    to.paint.push(box([0.03, 0.03, low - 152], [gate + 2, y, (low + 148) / 2], 0.9));
-  }
-  // Parking trucks in front of the offices.
-  for (let i = 0; i < 9; i += 1) {
-    to.paint.push(box([0.2, 0.05, 18], [gate - 52 + i * 5, 0.04, road - 40], 1.6));
+  const spacing = Math.abs((lanesIn[1] ?? 0) - (lanesIn[0] ?? 0));
+  // The roof of the entrance covers one more lane, which is closed.
+  const entrance = [Math.max(...lanesIn) + spacing, ...lanesIn];
+  for (const [index, xs] of [entrance, lanesOut].entries()) {
+    const inbound = index === 0;
+    const middle = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const own = new Builder();
+    const lanes = xs.map((x) => middle - x).sort((a, b) => a - b);
+    addCheckgate(own, { lanes, inbound, first: inbound ? 1 : 5 });
+    if (inbound) {
+      const side = Math.max(...lanes) + 16.5;
+      addHouse(own, 2, side);
+      addParking(own, -14, side - 1.5);
+    }
+    // Turned, so that the own x runs inland.
+    for (const kind of ['paint', 'dark', 'lamps', 'color'] as const) {
+      to[kind].push(...place(own[kind], [middle, 0, gates[index] ?? 0], -Math.PI / 2));
+    }
   }
   return to.build();
+}
+
+function addCheckgate(to: Builder, { lanes, inbound, first }: Checkgate): void {
+  const [low, high] = [Math.min(...lanes) - 4, Math.max(...lanes) + 4];
+  const spacing = (lanes[1] ?? 0) - (lanes[0] ?? 0);
+  for (const x of inbound ? [-52, -46] : [34]) addPortal(to, x, low, high, lanes);
+  lanes.forEach((lane, index) => {
+    addLane(to, 0, lane, inbound, first + index, inbound && index === 0);
+  });
+  const islands = [low - 0.2, ...lanes.slice(1).map((lane) => lane - spacing / 2), high + 0.2];
+  for (const z of islands) addIsland(to, 0, z);
+  for (const z of islands.slice(1, -1)) addBooth(to, 6, z);
+  addRoof(to, 0, low, high, islands[Math.floor(islands.length / 2)] ?? 0, lanes);
 }
 
 /** Lattice girder with cameras that read numbers and record the condition of containers. */
@@ -115,7 +143,14 @@ function addPortal(to: Builder, x: number, low: number, high: number, lanes: num
 }
 
 /** Markings, scales, lights and signs of one lane. */
-function addLane(to: Builder, gate: number, z: number, inbound: boolean, number: number): void {
+function addLane(
+  to: Builder,
+  gate: number,
+  z: number,
+  inbound: boolean,
+  number: number,
+  closed: boolean,
+): void {
   const ahead = inbound ? 1 : -1;
   const line = gate + ahead * 10.2;
   to.color.push(box([0.45, 0.03, 3.6], [line, 0.03, z], '#c3cad4'));
@@ -139,7 +174,7 @@ function addLane(to: Builder, gate: number, z: number, inbound: boolean, number:
   for (const face of SIDES) {
     const x = gate + 2 + face * 14.3;
     to.color.push(box([0.12, 1.25, 1.25], [x, 7.9, z], BLACK));
-    const open = face === -ahead;
+    const open = !closed && face === -ahead;
     const at = x + face * 0.08;
     if (open) {
       to.color.push(box([0.05, 0.75, 0.13], [at, 7.95, z], GREEN));
@@ -160,7 +195,7 @@ function addLane(to: Builder, gate: number, z: number, inbound: boolean, number:
   }
 }
 
-/** Raised island between two lanes. The driver reaches the terminal from the cab. */
+/** Raised island beside a lane. The driver reaches the terminal from the cab. */
 function addIsland(to: Builder, gate: number, z: number): void {
   to.paint.push(box([25, 0.2, 1.4], [gate + 2, 0.1, z], 1.25));
   for (const end of SIDES) {
@@ -235,10 +270,17 @@ function addBooth(to: Builder, x: number, z: number): void {
 }
 
 /** Roof of slats, so the trucks below can be seen from above. */
-function addRoof(to: Builder, gate: number, low: number, high: number, road: number): void {
+function addRoof(
+  to: Builder,
+  gate: number,
+  low: number,
+  high: number,
+  middleColumn: number,
+  lanes: number[],
+): void {
   const [middle, depth] = [(low + high) / 2, high - low];
   for (const x of [gate - 8, gate + 12]) {
-    for (const z of [low - 0.4, road, high + 0.4]) {
+    for (const z of [low - 0.4, middleColumn, high + 0.4]) {
       to.paint.push(
         cylinder('y', 0.24, 7.6, [x, 3.8, z], 1.1, 18),
         box([0.9, 0.7, 0.9], [x, 0.35, z], 0.9),
@@ -266,7 +308,7 @@ function addRoof(to: Builder, gate: number, low: number, high: number, road: num
   for (let z = low - 1.7; z < high + 2.4; z += 1.15) {
     to.paint.push(box([27.4, 0.2, 0.07], [gate + 2, 8.55, z], 0.95));
   }
-  for (const z of [low + 4, road + 3.5, road + 9.5, road + 15.5]) {
+  for (const z of lanes) {
     for (const x of [gate - 6, gate + 1, gate + 8]) {
       to.paint.push(box([3, 0.1, 0.32], [x, 7.68, z], 1.2));
       to.lamps.push(box([2.8, 0.05, 0.16], [x, 7.61, z]));

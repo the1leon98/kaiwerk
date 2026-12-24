@@ -26,7 +26,6 @@ interface Form {
 }
 
 export const FORMS: Record<ShipType, Form> = {
-  megamax: { entry: 75, rake: 1, castle: [4.2, 30], bulb: false },
   forward: { entry: 45, rake: -1.5, castle: [3, 24], bulb: false },
   widebeam: { entry: 60, rake: 9, castle: [4.4, 26], bulb: true },
   regional: { entry: 52, rake: 10, castle: [4.2, 21], bulb: true },
