@@ -258,6 +258,39 @@ export interface Day {
   trucks: Key[][];
   tractors: Key[][];
   railCranes: Key[][];
+  /** New containers for which the planner knows a better position, ordered by time. */
+  suggestions: Suggestion[];
+  /** Containers above one with an earlier departure at the end of the day. */
+  inTheWay: number;
+}
+
+/** A position in the yard and the first planned departure below it, in hours of the day. */
+export interface Position {
+  slot: Slot;
+  belowLeaves: number | null;
+}
+
+export interface Suggestion {
+  container: number;
+  /** Time at which the position is fixed. */
+  at: number;
+  planned: Position;
+  simple: Position;
+  accepted: boolean;
+}
+
+/** What the user decided, for one container or for all others. It counts from a time on. */
+export interface Decision {
+  from: number;
+  container: string | null;
+  accept: boolean;
+}
+
+/** Figures to compare plans for the same day. */
+export interface Tally {
+  extraMoves: number;
+  fetched: number;
+  inTheWay: number;
 }
 
 export interface DemoDay {

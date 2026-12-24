@@ -4,11 +4,13 @@ import {
   jobGroup,
   slotPoint,
   type ContainerInfo,
+  type Day,
   type DemoDay,
   type JobGroup,
   type Key,
   type Move,
   type Place,
+  type Selection,
   type Slot,
 } from './model';
 
@@ -173,10 +175,17 @@ export interface Summary {
   yard: YardState;
 }
 
+/** Finds the same thing in a day with another plan. */
+export type Translation = (selection: Selection) => Selection | null;
+
 /** Plays the timetable of the core. It only moves forward or starts again. */
 export class Playback {
-  readonly containers: ContainerInfo[];
+  containers: ContainerInfo[] = [];
   time = 0;
+  /** Time stops here until the new plan for the time after it is ready. */
+  private limit = Infinity;
+  /** Called after the day was exchanged. The scene has to show it at once. */
+  onReplaced: ((translate: Translation) => void) | null = null;
   /** Indexes of the moves that are under way. */
   active: number[] = [];
   private places: Place[] = [];
@@ -185,17 +194,47 @@ export class Playback {
   private extraMoves = 0;
   private yardCache: YardState | null = null;
 
-  constructor(readonly demo: DemoDay) {
-    this.containers = [...demo.start.containers, ...demo.day.arrivals];
+  constructor(public demo: DemoDay) {
     this.restart();
+  }
+
+  /**
+   * Exchanges the day for one with another plan and stays at the same time. Containers that
+   * arrive can have other indexes in it, so selections have to be translated.
+   */
+  replace(day: Day): Translation {
+    const { containers, time } = this;
+    this.demo = { ...this.demo, day };
+    this.restart();
+    this.release();
+    this.advance(time);
+    const translate: Translation = (selection) => {
+      if (selection.type !== 'container') return selection.type === 'free' ? selection : null;
+      if (selection.index < this.demo.start.containers.length) return selection;
+      const id = containers[selection.index]?.id;
+      const index = this.containers.findIndex((info) => info.id === id);
+      return index < 0 ? null : { type: 'container', index };
+    };
+    this.onReplaced?.(translate);
+    return translate;
   }
 
   get finished(): boolean {
     return this.time >= this.demo.day.duration;
   }
 
+  /** Time does not pass this moment until the day is exchanged or `release` is called. */
+  hold(at: number): void {
+    this.limit = Math.min(this.limit, at);
+  }
+
+  release(): void {
+    this.limit = Infinity;
+  }
+
   restart(): void {
     const { start, day } = this.demo;
+    this.containers = [...start.containers, ...day.arrivals];
     this.time = 0;
     this.active = [];
     this.next = 0;
@@ -211,7 +250,8 @@ export class Playback {
   /** Moves the time forward. Returns the containers whose resting place changed. */
   advance(seconds: number): number[] {
     const { moves, duration } = this.demo.day;
-    this.time = Math.min(this.time + Math.max(0, seconds), duration);
+    const end = Math.max(this.time, Math.min(this.limit, duration));
+    this.time = Math.min(this.time + Math.max(0, seconds), end);
     const changed: number[] = [];
     for (;;) {
       const move = moves[this.next];

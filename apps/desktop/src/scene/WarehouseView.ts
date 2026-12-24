@@ -40,19 +40,30 @@ export class WarehouseView {
   readonly shell = new THREE.Group();
   readonly cover: Cover;
   private readonly inside = new THREE.Group();
-  private readonly data: Warehouse;
+  private data: Warehouse;
   /** One mesh for every shape of goods. */
-  private readonly goods: Pallets[];
+  private goods: Pallets[] = [];
   /** Goods on forklifts and the selected goods glow. */
-  private readonly moved: Pallets[];
-  private readonly chosen: Pallets[];
-  private readonly forklifts: Forklift[];
+  private moved: Pallets[] = [];
+  private chosen: Pallets[] = [];
+  private forklifts: Forklift[] = [];
+  /** Goods and forklifts, which depend on the day. */
+  private readonly contents = new THREE.Group();
+  private readonly shapes = goodsShapes();
+  private readonly models = {
+    truck: forklift(),
+    forks: carriage(),
+    outer: mastStage(false),
+    inner: mastStage(true),
+    big: wheel(FRONT_WHEEL),
+    small: wheel(REAR_WHEEL),
+  };
   /** First pallet of every lot, the lot of every pallet and its place in the mesh of its shape. */
-  private readonly first: number[] = [];
-  private readonly owners: number[] = [];
-  private readonly places: number[] = [];
+  private first: number[] = [];
+  private owners: number[] = [];
+  private places: number[] = [];
   /** Pallets of every shape. */
-  private readonly members: number[][] = [];
+  private members: number[][] = [];
   private selected: number | null = null;
   open = false;
 
@@ -60,7 +71,7 @@ export class WarehouseView {
     scene: THREE.Scene,
     geometry: Geometry,
     private readonly playback: Playback,
-    paints: Paints,
+    private readonly paints: Paints,
     walls: THREE.Material,
   ) {
     this.data = playback.demo.day.warehouse;
@@ -73,13 +84,23 @@ export class WarehouseView {
     }
     scene.add(this.shell, this.inside);
     this.inside.visible = false;
+    this.inside.add(this.contents);
+    this.fill();
+  }
 
+  /** Goods and forklifts of the current day. Colours have to be set afterwards. */
+  fill(): void {
+    this.empty();
+    this.data = this.playback.demo.day.warehouse;
+    this.first = [];
+    this.owners = [];
+    this.places = [];
     this.data.lots.forEach((lot, index) => {
       this.first.push(this.owners.length);
       for (let pallet = 0; pallet < lot.at.length; pallet += 1) this.owners.push(index);
     });
-    const shapes = goodsShapes();
-    this.members.push(...shapes.map(() => []));
+    const { shapes, paints, models } = this;
+    this.members = shapes.map(() => []);
     this.owners.forEach((lot, pallet) => {
       const own = this.members[this.shape(lot)] ?? [];
       this.places[pallet] = own.length;
@@ -92,23 +113,21 @@ export class WarehouseView {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        this.inside.add(mesh);
+        this.contents.add(mesh);
         return mesh;
       });
     this.goods = create((shape) => this.members[shape]?.length ?? 0);
     this.moved = create(() => GLOW_LIMIT);
     this.chosen = create(() => GLOW_LIMIT);
 
-    const model = forklift();
-    const [forks, outer, inner] = [carriage(), mastStage(false), mastStage(true)];
-    const [big, small] = [wheel(FRONT_WHEEL), wheel(REAR_WHEEL)];
+    const { truck, forks, outer, inner, big, small } = models;
     this.forklifts = this.data.forklifts.map((keys) => {
       // The position of a forklift is its front axle.
       const vehicle = new THREE.Group();
       const body = new THREE.Group();
       body.position.z = -FRONT_AXLE;
       vehicle.add(body);
-      addModel(body, model, paints);
+      addModel(body, truck, paints);
       const front = new THREE.Group();
       front.position.y = FRONT_WHEEL.radius;
       vehicle.add(front);
@@ -133,7 +152,7 @@ export class WarehouseView {
         forks: addMesh(body, forks, paints.color),
         stages: [addMesh(body, outer, paints.color), addMesh(body, inner, paints.color)],
       };
-      this.inside.add(vehicle);
+      this.contents.add(vehicle);
       return lift;
     });
   }
@@ -285,8 +304,18 @@ export class WarehouseView {
     return this.chosen.some((mesh) => mesh === hit.object) ? this.selected : null;
   }
 
+  /** Shapes are used again for the next day. */
+  private empty(): void {
+    for (const mesh of [...this.goods, ...this.moved, ...this.chosen]) {
+      mesh.material.dispose();
+      mesh.dispose();
+    }
+    this.contents.clear();
+  }
+
   dispose(): void {
     this.cover.dispose();
-    for (const mesh of [...this.goods, ...this.moved, ...this.chosen]) mesh.material.dispose();
+    this.empty();
+    for (const shape of this.shapes) shape.dispose();
   }
 }

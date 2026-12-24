@@ -24,6 +24,7 @@ import {
   type ShipType,
   type Place,
   type Slot,
+  type Suggestion,
 } from '../model';
 import type { Theme } from '../preferences';
 import {
@@ -34,6 +35,7 @@ import {
   type Pose,
   type ShipStatus,
   type Summary,
+  type Translation,
 } from '../playback';
 import { glowing, PALETTES, type Palette } from './palette';
 import * as cranes from './cranes';
@@ -69,7 +71,8 @@ export type Focus =
   /** With `building` the building was clicked, so only the camera moves. */
   | { type: Area; building?: boolean }
   | { type: 'block'; block: number }
-  | { type: 'selection'; selection: Selection };
+  | { type: 'selection'; selection: Selection }
+  | { type: 'suggestion'; suggestion: Suggestion };
 
 export interface SceneEvents {
   onPick: (selection: Selection | null) => void;
@@ -227,10 +230,18 @@ export class TerminalScene {
   private readonly plates: THREE.InstancedMesh;
   private plateSlots: Slot[] = [];
   private readonly marker = new THREE.Group();
+  private readonly proposalFill = {
+    import: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthTest: false }),
+    rehandle: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.5, depthTest: false }),
+  };
+  /** The suggested position and the one of the simple rule. */
+  private readonly proposal: Record<'planned' | 'simple', THREE.Group>;
   private readonly routes = new RouteLines();
   private readonly marks = new Map<number, JobMark>();
-  private readonly ships: ShipModel[];
-  private readonly trains: TrainModel[];
+  private ships: ShipModel[] = [];
+  private trains: TrainModel[] = [];
+  private readonly shipShapes = new Map<ShipType, ShipParts>();
+  private readonly tugShape = tug();
   /** All wagons and engines, one mesh for every part. */
   private readonly rolling = { wagons: new THREE.Group(), engines: new THREE.Group() };
   private wagonsPerTrain = 0;
@@ -243,6 +254,7 @@ export class TerminalScene {
   private area: Area | null = null;
   /** The numbers of the area are shown at the right side. */
   private hasPanel = false;
+  private planning = false;
   /** Edges of the areas in the colour of their jobs. */
   private readonly edges: { material: LineMaterial; group: JobGroup }[];
   private readonly barriers: (Barrier & { arm: THREE.Group })[];
@@ -327,8 +339,13 @@ export class TerminalScene {
     for (const size of ['twenty', 'forty'] as const) {
       for (const surface of ['steel', 'reefer'] as const) this.createBoxes(size, surface);
     }
+    this.fillBoxes();
     this.plates = this.createPlates();
     this.addMarker();
+    this.proposal = {
+      planned: this.createProposal('import'),
+      simple: this.createProposal('rehandle'),
+    };
     this.quayCranes = playback.demo.day.quayCranes.map(() => this.createQuayCrane());
     this.blockCranes = playback.demo.day.blockCranes.map((_, i) => this.createBlockCrane(i));
     const carrierModel = carrier();
@@ -339,15 +356,16 @@ export class TerminalScene {
       vehicle.group.visible = false;
       this.trucks.push(vehicle);
     }
-    playback.demo.day.moves.forEach((move, index) => {
-      if (move.from.type === 'truck') this.truckJobs.set(move.from.truck, index);
-      if (move.to.type === 'truck') this.truckJobs.set(move.to.truck, index);
-    });
+    this.noteTruckJobs();
     this.tractors = playback.demo.day.tractors.map(() =>
       this.createVehicle(trailerModel, tractorModel),
     );
     this.railCranes = playback.demo.day.railCranes.map(() => this.createRailCrane());
     this.ships = this.createShips();
+    for (const group of [this.rolling.wagons, this.rolling.engines]) {
+      this.scene.add(group);
+      this.addBuilding(group, 'rail');
+    }
     this.trains = this.createTrains();
     const arm = barrierArm();
     this.barriers = barriers(this.geometry).map((barrier) => this.createBarrier(barrier, arm));
@@ -374,6 +392,7 @@ export class TerminalScene {
     this.resize();
     this.applyView(this.viewFor({ type: 'overview' }));
     this.reload();
+    playback.onReplaced = this.replaceDay;
   }
 
   // --- Settings from the interface ------------------------------------------------------------
@@ -407,6 +426,9 @@ export class TerminalScene {
       this.glow[group].halo.opacity = palette.halo;
     }
     for (const { material, group } of this.edges) material.color.set(palette.jobs[group]);
+    for (const job of ['import', 'rehandle'] as const) {
+      this.proposalFill[job].color.set(palette.jobs[job]);
+    }
     this.sky.intensity = palette.sky;
     this.sun.intensity = palette.sun;
     this.scene.environmentIntensity = palette.surroundings;
@@ -444,6 +466,32 @@ export class TerminalScene {
     this.requestRender();
   }
 
+  /** Shows where a container would go with and without the planner. */
+  setProposal(suggestion: Suggestion | null): void {
+    for (const kind of ['planned', 'simple'] as const) {
+      const group = this.proposal[kind];
+      group.visible = suggestion !== null;
+      if (!suggestion) continue;
+      const info = this.playback.containers[suggestion.container];
+      const size = info?.size ?? 'twenty';
+      const { x, y, z } = slotPoint(
+        this.playback.demo.start,
+        suggestion[kind].slot,
+        size === 'forty' ? 2 : 1,
+      );
+      group.position.set(x, y + BOX.height / 2 + 0.08, z);
+      group.children[0]?.scale.set(BOX.width + 0.1, BOX.height + 0.1, BOX[size] + 0.1);
+      group.children[1]?.scale.set(BOX.width + 0.1, BOX.height + 0.1, BOX[size] + 0.1);
+    }
+    this.requestRender();
+  }
+
+  /** The panel of the planner covers part of the picture at the right side. */
+  setPlanning(open: boolean): void {
+    this.planning = open;
+    this.requestRender();
+  }
+
   /** Simulated seconds per real second. Zero pauses. */
   setSpeed(speed: number): void {
     this.speed = speed;
@@ -475,7 +523,8 @@ export class TerminalScene {
     const building = isBuilding(focus);
     this.following = null;
     this.area = this.areaFor(focus);
-    this.hasPanel = !building && !['overview', 'top', 'block', 'selection'].includes(focus.type);
+    this.hasPanel =
+      !building && !['overview', 'top', 'block', 'selection', 'suggestion'].includes(focus.type);
     this.storehouse.setOpen(this.area === 'warehouse');
     this.updateMarker();
     if (focus.type === 'selection') this.following = this.selectionPoint();
@@ -518,6 +567,7 @@ export class TerminalScene {
   }
 
   dispose(): void {
+    this.playback.onReplaced = null;
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.controls.dispose();
@@ -565,6 +615,7 @@ export class TerminalScene {
       hull.dispose();
     }
     for (const { material } of this.edges) material.dispose();
+    for (const material of Object.values(this.proposalFill)) material.dispose();
     this.sun.dispose();
     this.composer.dispose();
     this.bloom.dispose();
@@ -668,12 +719,6 @@ export class TerminalScene {
 
   private createBoxes(size: ContainerInfo['size'], surface: textures.ContainerStyle): void {
     const style: BoxStyle = `${size}-${surface}`;
-    const indexes = this.playback.containers.flatMap((info, index) =>
-      styleOf(info) === style ? [index] : [],
-    );
-    indexes.forEach((container, instance) => {
-      this.instances[container] = instance;
-    });
     const mesh = new THREE.InstancedMesh(
       textures.containerGeometry(BOX.width, BOX.height, BOX[size]),
       new THREE.MeshStandardMaterial({
@@ -681,13 +726,41 @@ export class TerminalScene {
         // Rough enough that sunlight on white roofs is never as bright as a glowing container.
         roughness: 0.9,
       }),
-      indexes.length,
+      0,
     );
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
-    this.boxes.set(style, { mesh, indexes });
+    this.boxes.set(style, { mesh, indexes: [] });
+  }
+
+  /** One instance for every container of the day. */
+  private fillBoxes(): void {
+    const members = new Map<BoxStyle, number[]>();
+    this.instances.length = 0;
+    this.playback.containers.forEach((info, container) => {
+      const style = styleOf(info);
+      const list = members.get(style) ?? [];
+      this.instances[container] = list.length;
+      list.push(container);
+      members.set(style, list);
+    });
+    for (const [style, { mesh: before }] of [...this.boxes]) {
+      const indexes = members.get(style) ?? [];
+      const mesh = new THREE.InstancedMesh(before.geometry, before.material, indexes.length);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.scene.remove(before);
+      before.dispose();
+      this.scene.add(mesh);
+      this.boxes.set(style, { mesh, indexes });
+    }
+  }
+
+  private noteTruckJobs(): void {
+    this.truckJobs.clear();
+    this.playback.demo.day.moves.forEach(({ from, to }, index) => {
+      if (from.type === 'truck') this.truckJobs.set(from.truck, index);
+      if (to.type === 'truck') this.truckJobs.set(to.truck, index);
+    });
   }
 
   private createPlates(): THREE.InstancedMesh {
@@ -708,6 +781,19 @@ export class TerminalScene {
     this.marker.add(fill, edges);
     this.marker.visible = false;
     this.scene.add(this.marker);
+  }
+
+  private createProposal(job: 'import' | 'rehandle'): THREE.Group {
+    const { edge, halo } = this.glow[job];
+    // Stronger than the target of a job and visible through other stacks.
+    const ghost = this.proposalFill[job];
+    const group = new THREE.Group();
+    const edges = new THREE.LineSegments(this.unitEdges, edge);
+    edges.renderOrder = 4;
+    group.add(new THREE.Mesh(this.unit, ghost), edges, new THREE.Mesh(this.haloPlane, halo));
+    group.visible = false;
+    this.scene.add(group);
+    return group;
   }
 
   private createCrane(frameModel: Model, trolleyModel: Model, top: number): Crane {
@@ -809,16 +895,13 @@ export class TerminalScene {
         mesh.frustumCulled = false;
         group.add(mesh);
       }
-      this.scene.add(group);
-      this.addBuilding(group, 'rail');
     }
     return day.trains.map(() => ({ aboard: new Set(), drawnAt: '' }));
   }
 
   private createShips(): ShipModel[] {
     const { ships, shipClasses } = this.playback.demo.day;
-    const parts = new Map<ShipType, ShipParts>();
-    const tugModel = tug();
+    const parts = this.shipShapes;
     const known: string[] = [];
     return ships.map(({ name, kind }) => {
       if (!known.includes(name)) known.push(name);
@@ -829,7 +912,7 @@ export class TerminalScene {
       // The same ship keeps its colour on every visit.
       const sisters = known.filter((other) => ships.find((s) => s.name === other)?.kind === kind);
       const color = hullColor(kind, sisters.indexOf(name));
-      return this.createShip(name, shipClass, shape, color, tugModel);
+      return this.createShip(name, shipClass, shape, color, this.tugShape);
     });
   }
 
@@ -922,6 +1005,36 @@ export class TerminalScene {
   }
 
   // --- Moving the scene -----------------------------------------------------------------------
+
+  /** Shows another plan for the same time. Camera, buildings and machines stay as they are. */
+  private readonly replaceDay = (translate: Translation): void => {
+    this.selection = this.selection && translate(this.selection);
+    for (const move of [...this.marks.keys()]) this.removeMark(move);
+    this.fillBoxes();
+    this.noteTruckJobs();
+    for (const { group, tugs, hull, name, label } of this.ships) {
+      this.scene.remove(group, ...tugs);
+      name.map?.dispose();
+      name.dispose();
+      hull.dispose();
+      label.remove();
+    }
+    this.ships = this.createShips();
+    for (const group of [this.rolling.wagons, this.rolling.engines]) {
+      for (const mesh of group.children as THREE.InstancedMesh[]) {
+        mesh.geometry.dispose();
+        mesh.dispose();
+      }
+      group.clear();
+    }
+    this.trains = this.createTrains();
+    this.storehouse.fill();
+    this.storehouse.setPalette(this.palette, this.theme === 'dark');
+    this.setProposal(null);
+    this.yardDirty = true;
+    this.reload();
+    this.setSelection(this.selection);
+  };
 
   /** Draws everything new for the current time. */
   private reload(): void {
@@ -1400,6 +1513,7 @@ export class TerminalScene {
   /** Area whose buildings are opened in a view. */
   private areaFor(focus: Focus): Area | null {
     if (focus.type === 'block') return null;
+    if (focus.type === 'suggestion') return null;
     if (focus.type !== 'selection') return focus.type;
     if (focus.selection.type === 'lot') return 'warehouse';
     if (focus.selection.type === 'free') return null;
@@ -1413,6 +1527,27 @@ export class TerminalScene {
     if (focus.type === 'block') {
       const x = blockCenters[focus.block] ?? 0;
       return viewFrom([x, 0, (yardStart + yardEnd) / 2 - 20], [-140, 180, -280], aspect);
+    }
+    if (focus.type === 'suggestion') {
+      const [a, b] = (['planned', 'simple'] as const).map((kind) =>
+        slotPoint(this.playback.demo.start, focus.suggestion[kind].slot, 1),
+      );
+      if (!a || !b) return areaView('yard', this.geometry, aspect);
+      // Both positions if they are close to each other, otherwise only the better one.
+      const way = Math.hypot(a.x - b.x, a.z - b.z);
+      const both = way < 150;
+      const point: [number, number, number] = both
+        ? [(a.x + b.x) / 2, 0, (a.z + b.z) / 2]
+        : [a.x, a.y, a.z];
+      const scale = both ? THREE.MathUtils.clamp(way / 60, 1, 2.6) : 1;
+      const view = viewFrom(point, [-74 * scale, 96 * scale, -118 * scale], aspect);
+      // The positions move to the free part of the picture, left of the planner.
+      const look = view.target.clone().sub(view.position);
+      const height = 2 * look.length() * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+      const aside = look.cross(this.camera.up).setLength((height / this.host.clientHeight) * 210);
+      view.position.add(aside);
+      view.target.add(aside);
+      return view;
     }
     if (focus.type !== 'selection') return areaView(focus.type, this.geometry, aspect);
     const { selection } = focus;
@@ -1518,7 +1653,8 @@ export class TerminalScene {
 
   /** The panels at the sides and at the top must stay readable. */
   private isCovered(x: number, y: number): boolean {
-    const right = this.hasPanel ? this.host.clientWidth - PANEL_WIDTH - 30 : Infinity;
+    const right =
+      this.hasPanel || this.planning ? this.host.clientWidth - PANEL_WIDTH - 30 : Infinity;
     const bottom = this.host.clientHeight - BOTTOM_HEIGHT;
     return x < PANEL_WIDTH || y < TOP_HEIGHT || y > bottom || (x > right && y < 720);
   }

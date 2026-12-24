@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "kaiwerk-core"
-version = "0.1.0-dev.2"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1497,9 +1497,11 @@ dependencies = [
 
 [[package]]
 name = "kaiwerk-desktop"
-version = "0.1.0-dev.2"
+version = "0.1.0"
 dependencies = [
  "kaiwerk-core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

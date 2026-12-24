@@ -11,6 +11,8 @@ tauri-build = "2"
 
 [dependencies]
 kaiwerk-core = { path = "../../../crates/kaiwerk-core" }
+serde.workspace = true
+serde_json.workspace = true
 tauri = "2"
 
 [lints]

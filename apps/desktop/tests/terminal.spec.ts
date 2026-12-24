@@ -138,3 +138,25 @@ test('names are plain text and a click on a building zooms in', async ({ page })
     await page.getByRole('button', { name: 'Übersicht', exact: true }).click();
   }
 });
+
+test('suggested positions are shown and used for the rest of the day', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.evaluate(() => window.kaiwerkScene?.skip(300));
+  await page.getByRole('button', { name: 'Planung', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Planung' });
+  await panel
+    .getByRole('button', { name: /in 3D zeigen/ })
+    .first()
+    .click();
+  await expect(panel.locator('li[aria-current="true"]')).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Alle bestätigen' }).click();
+  await expect(panel.getByText('Alle weiteren Vorschläge gelten als bestätigt')).toBeVisible();
+  // The scene shows the new plan at the same time and can go on with it.
+  await expect(page.getByTitle('Simulierte Uhrzeit')).toHaveText('06:05');
+  await page.evaluate(() => window.kaiwerkScene?.skip(5400));
+  await expect(page.getByTitle('Simulierte Uhrzeit')).toHaveText('07:35');
+  await panel.getByRole('button', { name: /Entscheidungen löschen/ }).click();
+  await expect(page.getByTitle('Simulierte Uhrzeit')).toHaveText(/^06:0/);
+  expect(errors).toEqual([]);
+});

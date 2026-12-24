@@ -15,7 +15,12 @@ npx.cmd tauri dev
 ```
 
 `npm.cmd run dev` shows the interface in a browser without Rust. It uses a saved copy of the demo terminal
-(`fixtures/demo.json`), which a Rust test compares with the core.
+(`fixtures/demo.json`, and `fixtures/planned.json` for accepted suggestions), which a Rust test compares with the core.
+After a change in the core, write them again:
+
+```powershell
+cargo run --release -p kaiwerk-core --example export_demo -- apps/desktop/fixtures
+```
 
 ## Checks
 

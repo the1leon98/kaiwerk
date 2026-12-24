@@ -2,18 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { translator, type Language } from './i18n';
 import type { Area } from './journey';
 import { loadDay } from './load';
-import type { Selection } from './model';
+import type { Selection, Suggestion } from './model';
 import { AreaPanel } from './panels/AreaPanel';
 import { BlockBar } from './panels/BlockBar';
 import { DetailPanel } from './panels/DetailPanel';
 import { JourneyPanel } from './panels/JourneyPanel';
 import { PlayBar, SPEEDS } from './panels/PlayBar';
+import { PlannerPanel } from './panels/PlannerPanel';
 import { StatusPanel } from './panels/StatusPanel';
 import { TopBar } from './panels/TopBar';
-import { Playback, type Summary } from './playback';
+import { Playback, type Summary, type Translation } from './playback';
 import { readLanguage, readTheme, saveLanguage, saveTheme, type Theme } from './preferences';
 import { SceneView } from './scene/SceneView';
 import type { Focus, Layers } from './scene/TerminalScene';
+import { usePlanner } from './usePlanner';
 
 type LoadState =
   | { status: 'loading' }
@@ -104,6 +106,18 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
   const [selection, setSelection] = useState<Selection | null>(null);
   const [focus, setFocus] = useState<Focus>({ type: 'overview' });
 
+  const [planning, setPlanning] = useState(false);
+  const [proposal, setProposal] = useState<Suggestion | null>(null);
+  const handleReplaced = useCallback(
+    (translate: Translation) => {
+      setSelection((before) => before && translate(before));
+      setProposal(null);
+      setSummary(playback.summary());
+    },
+    [playback],
+  );
+  const planner = usePlanner(playback, handleReplaced);
+
   const selectAndShow = useCallback((next: Selection) => {
     setSelection(next);
     setFocus({ type: 'selection', selection: next });
@@ -120,6 +134,8 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         run={run}
         selection={selection}
         focus={focus}
+        proposal={planning ? proposal : null}
+        planning={planning}
         onSelect={setSelection}
         onShow={selectAndShow}
         onArea={(type) => {
@@ -134,7 +150,9 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
         theme={theme}
         playback={playback}
         focus={focus}
+        planning={planning}
         onFocus={setFocus}
+        onPlanning={setPlanning}
         onLanguage={onLanguage}
         onTheme={onTheme}
         onSelect={selectAndShow}
@@ -180,7 +198,31 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
           onContainer={(index) => selectAndShow({ type: 'container', index })}
         />
       )}
-      {(!selection || selection.type === 'container') &&
+      {planning && (!selection || selection.type === 'container') && (
+        <PlannerPanel
+          t={t}
+          language={language}
+          playback={playback}
+          decisions={planner.decisions}
+          plans={planner.plans}
+          state={planner.state}
+          shown={proposal}
+          onDecide={planner.decide}
+          onShow={(suggestion) => {
+            setProposal(suggestion);
+            setSelection(null);
+            setFocus({ type: 'suggestion', suggestion });
+          }}
+          onForget={() => {
+            planner.forget();
+            setSelection(null);
+            setRun(run + 1);
+          }}
+          onClose={() => setPlanning(false)}
+        />
+      )}
+      {!planning &&
+        (!selection || selection.type === 'container') &&
         isArea(focus.type) &&
         !('building' in focus && focus.building) && (
           <AreaPanel
@@ -210,5 +252,5 @@ function Harbor({ playback, language, theme, onLanguage, onTheme }: HarborProps)
 
 /** Areas with their own panel. The other views show the whole port, a block or a selection. */
 function isArea(type: Focus['type']): type is Exclude<Area, 'overview' | 'top'> {
-  return !['overview', 'top', 'block', 'selection'].includes(type);
+  return !['overview', 'top', 'block', 'selection', 'suggestion'].includes(type);
 }

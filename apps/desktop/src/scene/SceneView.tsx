@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Translate } from '../i18n';
 import type { Area } from '../journey';
-import type { Selection } from '../model';
+import type { Selection, Suggestion } from '../model';
 import type { Playback, Summary } from '../playback';
 import type { Theme } from '../preferences';
 import { moveSelection, type Direction } from '../selection';
@@ -17,6 +17,8 @@ interface Props {
   run: number;
   selection: Selection | null;
   focus: Focus;
+  proposal: Suggestion | null;
+  planning: boolean;
   onSelect: (selection: Selection | null) => void;
   /** The selection was changed with the keyboard, so the view has to follow. */
   onShow: (selection: Selection) => void;
@@ -41,7 +43,7 @@ const KEYS: Partial<Record<string, Direction>> = {
 };
 
 export function SceneView(props: Props) {
-  const { t, playback, theme, layers, speed, run, selection, focus } = props;
+  const { t, playback, theme, layers, speed, run, selection, focus, proposal, planning } = props;
   const { onSelect, onShow, onArea, onTick } = props;
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<TerminalScene | null>(null);
@@ -80,6 +82,8 @@ export function SceneView(props: Props) {
   useEffect(() => scene?.setTexts((area) => t(`area${area}`)), [scene, t]);
   useEffect(() => scene?.setSelection(selection), [scene, selection]);
   useEffect(() => scene?.focusOn(focus), [scene, focus]);
+  useEffect(() => scene?.setProposal(proposal), [scene, proposal]);
+  useEffect(() => scene?.setPlanning(planning), [scene, planning]);
   useEffect(() => {
     if (run > 0) scene?.restart();
   }, [scene, run]);

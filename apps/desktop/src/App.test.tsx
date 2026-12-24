@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fixture from '../fixtures/demo.json';
+import planned from '../fixtures/planned.json';
 import { App } from './App';
-import { loadDay } from './load';
-import type { DemoDay } from './model';
+import { loadBest, loadDay, replan } from './load';
+import type { Day, DemoDay } from './model';
 import type { Playback, Summary } from './playback';
 
 vi.mock('./load');
@@ -24,7 +25,9 @@ vi.mock('./scene/SceneView', () => ({
 }));
 
 const demo = fixture as unknown as DemoDay;
+const other = planned as unknown as Day;
 const load = vi.mocked(loadDay);
+const plan = vi.mocked(replan);
 let reducedMotion = false;
 
 beforeEach(() => {
@@ -35,6 +38,8 @@ beforeEach(() => {
     (query: string) => ({ matches: reducedMotion, media: query }) as MediaQueryList,
   );
   load.mockReset().mockResolvedValue(demo);
+  plan.mockReset().mockResolvedValue(other);
+  vi.mocked(loadBest).mockResolvedValue({ extraMoves: 7, fetched: 100, inTheWay: 3 });
 });
 afterEach(cleanup);
 
@@ -163,4 +168,50 @@ it('shows the figures of an area', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Lagerhaus' }));
   expect(screen.queryByRole('region', { name: 'Zoll' })).toBeNull();
   expect(screen.getByRole('region', { name: 'Lagerhaus' }).textContent).toContain('Paletten');
+});
+
+/** Opens the panel of the planner at 06:05. */
+async function openPlanner() {
+  render(<App />);
+  await screen.findByTestId('scene');
+  const playback = pass(300);
+  fireEvent.click(screen.getByRole('button', { name: 'Planung' }));
+  return { playback, panel: screen.getByRole('region', { name: 'Planung' }) };
+}
+
+it('explains its suggestions and plans the day again when they are accepted', async () => {
+  const { playback, panel } = await openPlanner();
+  expect(panel.textContent).toMatch(/fährt erst \d+ Std\. nach ihm ab|noch nichts darunter/);
+  expect(panel.textContent).toContain('müsste dann umgestapelt werden');
+  fireEvent.click(screen.getByRole('button', { name: 'Alle bestätigen' }));
+  expect(panel.textContent).toContain('Der Tag wird neu geplant');
+  expect(await screen.findByRole('button', { name: 'Wieder einzeln entscheiden' })).toBeTruthy();
+  await vi.waitFor(() => expect(playback.demo.day).toBe(other));
+  expect(plan).toHaveBeenCalledWith([{ from: 900, container: null, accept: true }]);
+  expect(playback.time).toBe(300);
+  expect(panel.textContent).toContain('Alle weiteren Vorschläge gelten als bestätigt');
+  // Back to the start and to the first plan.
+  fireEvent.click(screen.getByRole('button', { name: /Entscheidungen löschen/ }));
+  expect(playback.demo.day).toBe(demo.day);
+  expect(scene.props?.run).toBe(1);
+});
+
+it('settles a rejected suggestion without a new plan', async () => {
+  const { panel } = await openPlanner();
+  const id = panel.querySelector('.where .number')?.textContent ?? '';
+  const [first] = screen.getAllByRole('button', { name: 'Ablehnen' });
+  if (first) fireEvent.click(first);
+  expect(panel.textContent).not.toContain(id);
+  expect(plan).not.toHaveBeenCalled();
+});
+
+it('keeps the plan when a new one fails', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  plan.mockRejectedValue(new Error('broken'));
+  const { playback, panel } = await openPlanner();
+  fireEvent.click(screen.getByRole('button', { name: 'Alle bestätigen' }));
+  await vi.waitFor(() => expect(panel.textContent).toContain('konnte nicht berechnet werden'));
+  expect(screen.getByRole('button', { name: 'Alle bestätigen' })).toBeTruthy();
+  playback.advance(3000);
+  expect(playback.time).toBe(3300);
 });

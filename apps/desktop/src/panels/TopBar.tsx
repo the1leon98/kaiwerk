@@ -13,7 +13,9 @@ interface Props {
   theme: Theme;
   playback: Playback;
   focus: Focus;
+  planning: boolean;
   onFocus: (focus: Focus) => void;
+  onPlanning: (open: boolean) => void;
   onLanguage: (language: Language) => void;
   onTheme: (theme: Theme) => void;
   onSelect: (selection: Selection) => void;
@@ -21,6 +23,7 @@ interface Props {
 
 export function TopBar(props: Props) {
   const { t, language, theme, playback, focus, onFocus, onLanguage, onTheme, onSelect } = props;
+  const { planning, onPlanning } = props;
   const themeLabel = t(theme === 'light' ? 'toDark' : 'toLight');
   return (
     <header className="topbar">
@@ -40,6 +43,15 @@ export function TopBar(props: Props) {
           </button>
         ))}
       </nav>
+      <button
+        type="button"
+        className="button planning"
+        aria-pressed={planning}
+        title={t('planningHint')}
+        onClick={() => onPlanning(!planning)}
+      >
+        {t('planning')}
+      </button>
       <Search t={t} playback={playback} onSelect={onSelect} />
       <button
         type="button"

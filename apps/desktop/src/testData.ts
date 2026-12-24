@@ -142,5 +142,7 @@ export const small: DemoDay = {
     trucks: [],
     tractors: [],
     railCranes: [],
+    suggestions: [],
+    inTheWay: 0,
   },
 };

@@ -319,6 +319,24 @@ input {
   padding: 6px 8px;
 }
 
+@media (width < 1260px) {
+  .topbar {
+    gap: 6px;
+  }
+
+  .pill.areas button {
+    padding: 0 5px;
+  }
+
+  .brand {
+    font-size: 17px;
+  }
+
+  .search {
+    min-width: 84px;
+  }
+}
+
 /* Left */
 .app::before {
   position: absolute;
@@ -341,6 +359,7 @@ input {
   bottom: 72px;
   left: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 20px;
   width: 312px;
@@ -432,6 +451,11 @@ input {
   border-left: 3px solid var(--dot);
   border-radius: 6px;
   cursor: pointer;
+}
+
+.jobs button .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .jobs button:hover,
@@ -758,6 +782,102 @@ input {
 
 .note.problem {
   color: var(--rehandle);
+}
+
+/* Suggested positions */
+.button.primary,
+.button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.planner {
+  width: 344px;
+}
+
+.planner h3 {
+  margin-top: 16px;
+}
+
+.comparison {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+
+.comparison caption {
+  padding-bottom: 6px;
+  font-weight: 600;
+  text-align: start;
+}
+
+.comparison th {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  text-align: start;
+}
+
+.comparison thead th,
+.comparison td {
+  padding-left: 8px;
+  text-align: end;
+  vertical-align: bottom;
+}
+
+.comparison tbody > tr > * {
+  padding-block: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.comparison tbody td {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.choices {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.suggestions {
+  list-style: none;
+}
+
+.suggestions li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.where {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.where:hover > :first-child,
+.where[aria-pressed='true'] > :first-child {
+  color: var(--selected);
+}
+
+.where .slots {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+}
+
+.where .slots .rehandle {
+  margin-left: 6px;
 }
 
 /* Bottom */
