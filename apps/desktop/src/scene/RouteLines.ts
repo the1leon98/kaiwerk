@@ -24,7 +24,7 @@ export class RouteLines {
   constructor() {
     const material = () =>
       new LineMaterial({
-        linewidth: 2.6,
+        linewidth: 3,
         dashed: true,
         dashSize: 5,
         gapSize: 2.2,

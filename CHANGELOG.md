@@ -19,3 +19,5 @@ All notable changes to KAIWERK are listed here.
 
 ### Changed
 - The dark appearance is the standard and shows the terminal on black. Color marks moving containers.
+- Detailed models of ships, cranes, trucks, transport vehicles and containers with real shadows. Light and
+  dark greys separate them clearly, refrigerated containers are white.

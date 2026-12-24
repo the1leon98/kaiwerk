@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -7,12 +8,24 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { jobGroup, slotPoint, type JobGroup, type Selection, type Slot } from '../model';
+import {
+  jobGroup,
+  slotPoint,
+  type ContainerInfo,
+  type JobGroup,
+  type Selection,
+  type Slot,
+} from '../model';
 import type { Theme } from '../preferences';
 import { sample, type Playback, type Pose, type ShipStatus, type Summary } from '../playback';
 import { glowing, PALETTES, type Palette } from './palette';
-import * as parts from './parts';
+import * as cranes from './cranes';
 import { RouteLines } from './RouteLines';
+import { box, merge, type Model } from './shapes';
+import { shipHull, shipRim, shipUpper } from './ship';
+import * as textures from './textures';
+import { carrier, truck } from './vehicles';
+import { yardEquipment } from './yard';
 
 export interface Layers {
   free: boolean;
@@ -46,14 +59,28 @@ interface View {
 }
 
 interface GlowSet {
-  body: THREE.MeshBasicMaterial;
   edge: THREE.LineBasicMaterial;
   ghost: THREE.MeshBasicMaterial;
+  halo: THREE.MeshBasicMaterial;
+}
+
+/** All containers that look the same, drawn in one go. */
+interface BoxSet {
+  mesh: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  indexes: number[];
+}
+
+type BoxStyle = `${ContainerInfo['size']}-${textures.ContainerStyle}`;
+
+function styleOf(info: ContainerInfo): BoxStyle {
+  return `${info.size}-${info.kind === 'reefer' ? 'reefer' : 'steel'}`;
 }
 
 /** The glowing container of a job and the marked place it is going to. */
 interface JobMark {
-  body: THREE.Mesh;
+  body: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  /** Light that falls on the ground below the container. */
+  halo: THREE.Mesh;
   target: THREE.Group | null;
 }
 
@@ -74,6 +101,7 @@ interface Vehicle {
 interface ShipModel {
   group: THREE.Group;
   rim: LineMaterial;
+  name: THREE.MeshBasicMaterial;
   label: HTMLDivElement;
   status: ShipStatus | null;
   aboard: Set<number>;
@@ -84,6 +112,8 @@ export class TerminalScene {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
+  /** Soft light from all sides, reflected by metal and glass. */
+  private readonly surroundings: THREE.WebGLRenderTarget;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 1, 5, 4000);
   private readonly controls: OrbitControls;
@@ -94,16 +124,17 @@ export class TerminalScene {
   private readonly materials = {
     // Without reflections, so the sea stays black from every side.
     water: new THREE.MeshLambertMaterial(),
-    ground: new THREE.MeshStandardMaterial({ roughness: 0.85 }),
-    marking: new THREE.MeshBasicMaterial(),
-    steel: new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 }),
-    edge: new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55 }),
+    ground: new THREE.MeshStandardMaterial({ roughness: 0.92 }),
+    quay: new THREE.MeshStandardMaterial({ roughness: 0.95 }),
+    marking: new THREE.MeshStandardMaterial({ roughness: 0.8 }),
+    steel: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.25 }),
+    /** Tyres, glass and vents. */
+    dark: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.4 }),
+    ship: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.1 }),
+    hull: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.2 }),
     rim: new THREE.LineBasicMaterial(),
-    hull: new THREE.MeshStandardMaterial({ roughness: 0.6 }),
-    windows: new THREE.MeshBasicMaterial({ color: '#ffe2ad' }),
-    lamps: new THREE.MeshBasicMaterial({ color: '#e9f0ff' }),
+    lamps: new THREE.MeshBasicMaterial(),
     cable: new THREE.MeshBasicMaterial(),
-    container: new THREE.MeshStandardMaterial({ roughness: 0.7 }),
     free: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75 }),
     selected: new THREE.LineBasicMaterial({ depthTest: false }),
     selectedFill: new THREE.MeshBasicMaterial({
@@ -119,10 +150,9 @@ export class TerminalScene {
     mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     text: string;
   }[] = [];
-  private readonly boxes: Record<
-    'twenty' | 'forty',
-    { mesh: THREE.InstancedMesh; indexes: number[] }
-  >;
+  private readonly boxes = new Map<BoxStyle, BoxSet>();
+  private readonly halo = textures.haloTexture();
+  private readonly haloPlane = new THREE.PlaneGeometry(30, 30).rotateX(-Math.PI / 2);
   /** Place of every container in its instanced mesh. */
   private readonly instances: number[] = [];
   private readonly plates: THREE.InstancedMesh;
@@ -165,6 +195,7 @@ export class TerminalScene {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     host.append(this.renderer.domElement);
     this.labelLayer.className = 'ship-labels';
     host.append(this.labelLayer);
@@ -172,38 +203,47 @@ export class TerminalScene {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, target);
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.35, 0.6);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.65, 0.35, 0.95);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
-    this.materials.container.map = parts.containerTexture();
-    this.materials.container.emissiveMap = parts.containerLightTexture();
-    this.materials.water.normalMap = parts.waveTexture();
+    const { width, road } = this.geometry;
+    this.materials.water.normalMap = textures.waveTexture();
     this.materials.water.normalMap.repeat.set(60, 50);
-    this.materials.water.normalScale.set(0.3, 0.3);
-    this.materials.ground.emissiveMap = parts.poolTexture();
+    this.materials.water.normalScale.set(0.5, 0.5);
+    this.materials.ground.map = textures.concreteTexture(width + 68, road + 20);
+    const room = new RoomEnvironment();
+    const generator = new THREE.PMREMGenerator(this.renderer);
+    this.surroundings = generator.fromScene(room, 0.04);
+    this.scene.environment = this.surroundings.texture;
+    room.dispose();
+    generator.dispose();
     this.glow = this.createGlow();
 
     this.addGround();
-    this.boxes = { twenty: this.createBoxes('twenty'), forty: this.createBoxes('forty') };
+    for (const size of ['twenty', 'forty'] as const) {
+      for (const surface of ['steel', 'reefer'] as const) this.createBoxes(size, surface);
+    }
     this.plates = this.createPlates();
     this.addMarker();
     this.quayCranes = playback.demo.day.quayCranes.map(() => this.createQuayCrane());
     this.blockCranes = playback.demo.day.blockCranes.map((_, i) => this.createBlockCrane(i));
-    this.vehicles = playback.demo.day.vehicles.map(() =>
-      this.createVehicle(parts.vehicleBody(), 7.05, 1),
-    );
+    const carrierModel = carrier();
+    this.vehicles = playback.demo.day.vehicles.map(() => this.createVehicle(carrierModel));
+    const truckModel = truck();
     for (let i = 0; i < TRUCK_POOL; i += 1) {
-      const truck = this.createVehicle(parts.truckBody(), 9.45, 1.2);
-      truck.group.visible = false;
-      this.trucks.push(truck);
+      const vehicle = this.createVehicle(truckModel);
+      vehicle.group.visible = false;
+      this.trucks.push(vehicle);
     }
     playback.demo.day.moves.forEach((move, index) => {
       if (move.from.type === 'truck') this.truckJobs.set(move.from.truck, index);
       if (move.to.type === 'truck') this.truckJobs.set(move.to.truck, index);
     });
-    this.ships = playback.demo.day.ships.map((ship) => this.createShip(ship.name));
+    const hull = shipHull();
+    const upper = shipUpper();
+    this.ships = playback.demo.day.ships.map((ship) => this.createShip(ship.name, hull, upper));
     this.scene.add(this.routes.group, this.sun, this.sun.target, this.sky);
     this.placeSun();
 
@@ -237,31 +277,33 @@ export class TerminalScene {
     this.scene.fog = new THREE.Fog(palette.background, 620, 1250);
     materials.water.color.set(palette.water);
     materials.ground.color.set(palette.ground);
-    materials.ground.emissive.set(theme === 'dark' ? palette.pool : '#000000');
+    materials.quay.color.set(palette.quay);
     materials.marking.color.set(palette.marking);
     materials.steel.color.set(palette.steel);
-    materials.edge.color.set(palette.edge);
-    materials.rim.color.set(palette.rim);
+    materials.dark.color.set(palette.glass);
+    materials.ship.color.set(palette.ship);
     materials.hull.color.set(palette.hull);
-    materials.cable.color.set(palette.edge);
-    materials.container.emissive.set('#ffffff');
-    materials.container.emissiveIntensity = palette.containerLight;
+    materials.rim.color.set(palette.rim);
+    materials.lamps.color.set('#fff0d2').multiplyScalar(theme === 'dark' ? 1.5 : 1);
+    materials.cable.color.set(palette.cable);
     materials.selected.color.copy(glowing(palette.selected, palette, 0.7));
     materials.selectedFill.color.set(palette.selected);
     for (const group of JOB_GROUPS) {
       const color = palette.jobs[group];
-      this.glow[group].body.color.copy(glowing(color, palette, 0.9));
       this.glow[group].edge.color.copy(glowing(color, palette));
-      this.glow[group].ghost.color.copy(glowing(color, palette, 0.5));
+      this.glow[group].ghost.color.copy(glowing(color, palette, 0.45));
+      this.glow[group].halo.color.set(color);
+      this.glow[group].halo.opacity = palette.halo;
     }
     this.sky.intensity = palette.sky;
     this.sun.intensity = palette.sun;
-    this.sun.color.set(theme === 'dark' ? '#86a8ff' : '#ffffff');
-    this.sun.castShadow = theme === 'light';
+    this.scene.environmentIntensity = palette.surroundings;
+    // Marks take their colours when they are created.
+    for (const move of [...this.marks.keys()]) this.removeMark(move);
     this.routes.setPalette(palette);
     for (const { mesh, text } of this.labels) {
       mesh.material.map?.dispose();
-      mesh.material.map = parts.labelTexture(text, palette.label);
+      mesh.material.map = textures.labelTexture(text, palette.label);
       mesh.material.needsUpdate = true;
     }
     this.colorBoxes();
@@ -346,16 +388,23 @@ export class TerminalScene {
       }
       if (object instanceof THREE.InstancedMesh) object.dispose();
     });
+    for (const { mesh } of this.boxes.values()) {
+      mesh.material.map?.dispose();
+      mesh.material.normalMap?.dispose();
+      mesh.material.dispose();
+    }
+    for (const move of [...this.marks.keys()]) this.removeMark(move);
+    this.halo.dispose();
+    this.haloPlane.dispose();
+    this.surroundings.dispose();
     this.unit.dispose();
     this.unitEdges.dispose();
     for (const { mesh } of this.labels) {
       mesh.material.map?.dispose();
       mesh.material.dispose();
     }
-    const { container, water, ground } = this.materials;
-    for (const map of [container.map, container.emissiveMap, water.normalMap, ground.emissiveMap]) {
-      map?.dispose();
-    }
+    this.materials.water.normalMap?.dispose();
+    this.materials.ground.map?.dispose();
     for (const material of Object.values(this.materials)) material.dispose();
     for (const set of Object.values(this.glow)) {
       for (const material of Object.values(set)) (material as THREE.Material).dispose();
@@ -363,7 +412,11 @@ export class TerminalScene {
     for (const { material } of [...this.trucks, ...this.vehicles]) material.dispose();
     for (const { spreader } of [...this.quayCranes, ...this.blockCranes])
       spreader.material.dispose();
-    for (const { rim } of this.ships) rim.dispose();
+    for (const { rim, name } of this.ships) {
+      rim.dispose();
+      name.map?.dispose();
+      name.dispose();
+    }
     this.sun.dispose();
     this.composer.dispose();
     this.bloom.dispose();
@@ -384,9 +437,14 @@ export class TerminalScene {
 
   private createGlow(): Record<JobGroup, GlowSet> {
     const create = (): GlowSet => ({
-      body: new THREE.MeshBasicMaterial({ map: this.materials.container.map }),
       edge: new THREE.LineBasicMaterial({ depthTest: false, transparent: true }),
       ghost: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false }),
+      halo: new THREE.MeshBasicMaterial({
+        map: this.halo,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
     });
     return { import: create(), export: create(), truck: create(), rehandle: create() };
   }
@@ -394,12 +452,12 @@ export class TerminalScene {
   private placeSun(): void {
     const { width, road } = this.geometry;
     const center = road / 2;
-    this.sun.position.set(width * 0.5, 260, center - 190);
+    this.sun.position.set(width * 0.62, 270, center - 120);
     this.sun.target.position.set(0, 0, center);
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(4096, 4096);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.2;
-    const reach = 260;
+    const reach = 235;
     Object.assign(this.sun.shadow.camera, {
       left: -reach,
       right: reach,
@@ -433,11 +491,11 @@ export class TerminalScene {
     sea.rotation.x = -Math.PI / 2;
     sea.position.set(0, WATER_LEVEL, 0);
 
-    // The upper side carries the light pool, so it is a separate plane.
+    // The upper side has its own surface, so it is a separate plane.
     this.addMesh(
       this.scene,
-      parts.box([half * 2, 10, depth], [0, -5.05, depth / 2]),
-      this.materials.hull,
+      new THREE.BoxGeometry(half * 2, 10, depth).translate(0, -5.05, depth / 2),
+      this.materials.quay,
     );
     const floor = this.addMesh(this.scene, new THREE.PlaneGeometry(half * 2, depth), ground, false);
     floor.rotation.x = -Math.PI / 2;
@@ -453,30 +511,33 @@ export class TerminalScene {
     this.scene.add(new THREE.LineLoop(outline, rim));
 
     // Road outside the terminal.
-    this.addMesh(
-      this.scene,
-      parts.merge(
-        [-1, 1].map((side) => parts.box([260, 1, 18], [side * (half + 130), -0.52, road + 3.5])),
-      ),
-      this.materials.hull,
-      false,
-    );
+    for (const side of [-1, 1]) {
+      this.addMesh(
+        this.scene,
+        new THREE.BoxGeometry(400, 1, 18).translate(side * (half + 200), -0.52, road + 3.5),
+        this.materials.quay,
+        false,
+      );
+    }
+    this.addModel(this.scene, yardEquipment(this.geometry, half, depth), this.materials.steel);
 
     const lines: THREE.BufferGeometry[] = [];
-    const line = (length: number, z: number) =>
-      lines.push(parts.box([length, 0.04, 0.3], [0, 0.03, z]));
-    for (const z of [5, 29]) line(width + 30, z);
+    const line = (length: number, z: number) => lines.push(box([length, 0.04, 0.3], [0, 0.03, z]));
+    for (const z of [5, 29]) lines.push(box([half * 2, 0.08, 0.35], [0, 0.04, z], 0.45));
     for (const z of [32.5, 37.5, 42.5]) line(width + 30, z);
-    for (const z of [road - 3.5, road + 3.5, road + 10.5]) line(half * 2, z);
+    for (const z of [road - 3.5, road + 10.5]) line(half * 2 + 800, z);
+    for (let x = -half - 380; x < half + 380; x += 9) {
+      lines.push(box([4, 0.04, 0.25], [x, 0.03, road + 3.5]));
+    }
     blockCenters.forEach((x, index) => {
       const blockWidth = (this.layout.blocks[index]?.rows ?? 0) * this.geometry.row;
       const length = yardEnd - yardStart;
       for (const side of [-1, 1]) {
         const railX = x + side * (blockWidth / 2 + 2.4);
         const railLength = landside - waterside + 26;
-        lines.push(parts.box([0.3, 0.06, railLength], [railX, 0.04, (landside + waterside) / 2]));
+        lines.push(box([0.3, 0.06, railLength], [railX, 0.04, (landside + waterside) / 2]));
         lines.push(
-          parts.box(
+          box(
             [0.15, 0.04, length + 1],
             [x + side * (blockWidth / 2 + 0.5), 0.03, (yardStart + yardEnd) / 2],
           ),
@@ -484,7 +545,7 @@ export class TerminalScene {
       }
       for (const end of [waterside, landside]) {
         for (const lane of [-10.5, -3.5, 3.5, 10.5]) {
-          lines.push(parts.box([0.2, 0.04, 16], [x + lane, 0.03, end]));
+          lines.push(box([0.2, 0.04, 16], [x + lane, 0.03, end]));
         }
       }
       const mesh = new THREE.Mesh(
@@ -496,23 +557,31 @@ export class TerminalScene {
       this.labels.push({ mesh, text: this.layout.blocks[index]?.name ?? '' });
       this.scene.add(mesh);
     });
-    this.addMesh(this.scene, parts.merge(lines), marking, false);
+    this.addMesh(this.scene, merge(lines), marking, false);
   }
 
-  private createBoxes(size: 'twenty' | 'forty') {
+  private createBoxes(size: ContainerInfo['size'], surface: textures.ContainerStyle): void {
+    const style: BoxStyle = `${size}-${surface}`;
     const indexes = this.playback.containers.flatMap((info, index) =>
-      info.size === size ? [index] : [],
+      styleOf(info) === style ? [index] : [],
     );
     indexes.forEach((container, instance) => {
       this.instances[container] = instance;
     });
-    const geometry = new THREE.BoxGeometry(BOX.width, BOX.height, BOX[size]);
-    const mesh = new THREE.InstancedMesh(geometry, this.materials.container, indexes.length);
+    const mesh = new THREE.InstancedMesh(
+      textures.containerGeometry(BOX.width, BOX.height, BOX[size]),
+      new THREE.MeshStandardMaterial({
+        ...textures.containerSurface(BOX[size], surface),
+        roughness: 0.6,
+        metalness: 0.15,
+      }),
+      indexes.length,
+    );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     this.scene.add(mesh);
-    return { mesh, indexes };
+    this.boxes.set(style, { mesh, indexes });
   }
 
   private createPlates(): THREE.InstancedMesh {
@@ -535,70 +604,67 @@ export class TerminalScene {
     this.scene.add(this.marker);
   }
 
-  private addFrame(parent: THREE.Object3D, geometry: THREE.BufferGeometry): void {
-    this.addMesh(parent, geometry, this.materials.steel);
-    parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), this.materials.edge));
+  /** Adds a model and returns nothing but the scene content, painted with the given material. */
+  private addModel(parent: THREE.Object3D, model: Model, paint: THREE.Material): void {
+    this.addMesh(parent, model.paint, paint);
+    this.addMesh(parent, model.dark, this.materials.dark);
+    this.addMesh(parent, model.lamps, this.materials.lamps, false);
   }
 
-  private createCrane(
-    frameGeometry: THREE.BufferGeometry,
-    trolley: THREE.BufferGeometry,
-    top: number,
-  ): Crane {
+  private createCrane(frameModel: Model, trolleyModel: Model, top: number): Crane {
     const frame = new THREE.Group();
-    this.addFrame(frame, frameGeometry);
-    const trolleyGroup = new THREE.Group();
-    this.addFrame(trolleyGroup, trolley);
-    const material = new THREE.MeshStandardMaterial({ roughness: 0.5 });
-    const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.5, 11.6), material);
-    const cable = [-1, 1].flatMap((x) =>
-      [-2.5, 2.5].map((z) => parts.box([0.12, 1, 0.12], [x, 0.5, z])),
-    );
-    const cables = new THREE.Mesh(parts.merge(cable), this.materials.cable);
-    this.scene.add(frame, trolleyGroup, spreader, cables);
-    return { frame, trolley: trolleyGroup, spreader, cables, top };
+    this.addModel(frame, frameModel, this.materials.steel);
+    const trolley = new THREE.Group();
+    this.addModel(trolley, trolleyModel, this.materials.steel);
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+    const spreader = new THREE.Mesh(cranes.spreader(), material);
+    spreader.castShadow = true;
+    const cable = [-1, 1].flatMap((x) => [-2, 2].map((z) => box([0.1, 1, 0.1], [x, 0.5, z])));
+    const cables = new THREE.Mesh(merge(cable), this.materials.cable);
+    this.scene.add(frame, trolley, spreader, cables);
+    return { frame, trolley, spreader, cables, top };
   }
 
   private createQuayCrane(): Crane {
-    return this.createCrane(parts.quayCraneFrame(), parts.box([6, 1.6, 5], [0, 39.4, 0]), 38.6);
+    return this.createCrane(cranes.quayCraneFrame(), cranes.quayTrolley(), cranes.QUAY_TROLLEY);
   }
 
   private createBlockCrane(index: number): Crane {
     const block = this.layout.blocks[index];
     const span = (block?.rows ?? 0) * this.geometry.row + 4.8;
     const top = ((block?.tiers ?? 0) + 1) * this.geometry.tier + 4;
-    return this.createCrane(
-      parts.blockCraneFrame(span, top),
-      parts.box([3.4, 1.3, 9.4], [0, top + 1, 0]),
-      top,
-    );
+    return this.createCrane(cranes.blockCraneFrame(span, top), cranes.blockTrolley(top), top);
   }
 
-  private createVehicle(body: THREE.BufferGeometry, lampZ: number, lampY: number): Vehicle {
+  private createVehicle(model: Model): Vehicle {
     const group = new THREE.Group();
-    const material = new THREE.MeshStandardMaterial({ roughness: 0.6 });
-    this.addMesh(group, body, material);
-    this.addMesh(group, parts.lamps(lampZ, lampY), this.materials.lamps, false);
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 });
+    this.addModel(group, model, material);
     this.scene.add(group);
     return { group, material };
   }
 
-  private createShip(name: string): ShipModel {
+  private createShip(name: string, hull: THREE.BufferGeometry, model: Model): ShipModel {
     const group = new THREE.Group();
-    const hull = this.addMesh(group, parts.shipHull(), this.materials.hull);
-    hull.position.y = this.geometry.deck - 0.1;
-    const upper = new THREE.Group();
-    upper.position.y = this.geometry.deck;
-    this.addFrame(upper, parts.shipBridge());
-    this.addMesh(upper, parts.shipWindows(), this.materials.windows, false);
+    const body = new THREE.Group();
+    body.position.y = this.geometry.deck;
+    this.addMesh(body, hull, this.materials.hull);
+    this.addModel(body, model, this.materials.ship);
+    const lettering = new THREE.MeshBasicMaterial({
+      map: textures.nameTexture(name),
+      color: '#c9d2e0',
+      transparent: true,
+      depthWrite: false,
+    });
+    for (const side of [-1, 1]) {
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(26, 3.25), lettering);
+      plane.position.set(side * 12.62, -2.1, 24);
+      plane.rotation.y = (side * Math.PI) / 2;
+      body.add(plane);
+    }
     const rim = new LineMaterial({ linewidth: 2 });
-    const outline = parts.shipRim();
-    const position = outline.getAttribute('position');
-    const points = Array.from(position.array);
-    points.push(...points.slice(0, 3));
-    outline.dispose();
-    upper.add(new Line2(new LineGeometry().setPositions(points), rim));
-    group.add(upper);
+    body.add(new Line2(new LineGeometry().setPositions(shipRim()), rim));
+    group.add(body);
     group.visible = false;
     this.scene.add(group);
 
@@ -609,7 +675,7 @@ export class TerminalScene {
     label.append(title, document.createElement('span'));
     label.hidden = true;
     this.labelLayer.append(label);
-    return { group, rim, label, status: null, aboard: new Set(), drawnAt: '' };
+    return { group, rim, name: lettering, label, status: null, aboard: new Set(), drawnAt: '' };
   }
 
   private writeLabel(ship: ShipModel): void {
@@ -665,7 +731,8 @@ export class TerminalScene {
     const info = this.playback.containers[container];
     const instance = this.instances[container];
     if (!info || instance === undefined) return;
-    const { mesh } = this.boxes[info.size];
+    const mesh = this.boxes.get(styleOf(info))?.mesh;
+    if (!mesh) return;
     const pose = this.playback.moveOf(container) === null ? this.playback.pose(container) : null;
     const matrix = new THREE.Matrix4();
     if (pose) {
@@ -733,6 +800,7 @@ export class TerminalScene {
       const pose = sample(move.keys, playback.time);
       mark.body.position.set(pose.x, pose.y + BOX.height / 2 + 0.08, pose.z);
       mark.body.rotation.y = pose.heading;
+      mark.halo.position.set(pose.x, 0.2, pose.z);
     }
     this.routes.update(playback.active, playback.time, this.animation);
   }
@@ -743,10 +811,14 @@ export class TerminalScene {
     const group = jobGroup(move.kind);
     const length = BOX[info?.size ?? 'twenty'];
     const set = this.glow[group];
-    const body = new THREE.Mesh(this.unit, set.body);
-    body.scale.set(BOX.width, BOX.height, length);
+    const body = this.createGlowingBox(info, group);
+    const outline = new THREE.LineSegments(this.unitEdges, set.edge);
+    outline.scale.set(BOX.width + 0.06, BOX.height + 0.06, length + 0.06);
+    outline.renderOrder = 3;
+    body.add(outline);
     body.userData.container = move.container;
-    this.scene.add(body);
+    const halo = new THREE.Mesh(this.haloPlane, set.halo);
+    this.scene.add(body, halo);
 
     let target: THREE.Group | null = null;
     if (move.to.type !== 'truck') {
@@ -763,15 +835,29 @@ export class TerminalScene {
       this.scene.add(target);
     }
     this.routes.add(index, group, move.keys);
-    const mark = { body, target };
+    const mark = { body, halo, target };
     this.marks.set(index, mark);
     return mark;
+  }
+
+  /** The surface stays visible, so a glowing container still looks like a container. */
+  private createGlowingBox(info: ContainerInfo | undefined, group: JobGroup): JobMark['body'] {
+    const set = info && this.boxes.get(styleOf(info));
+    if (!set) throw new Error('Every container needs a model');
+    const material = set.mesh.material.clone();
+    const color = this.palette.jobs[group];
+    material.color.set(color);
+    material.emissive.copy(glowing(color, this.palette, 0.75));
+    material.emissiveMap = material.map;
+    material.emissiveIntensity = this.theme === 'dark' ? 1 : 0.35;
+    return new THREE.Mesh(set.mesh.geometry, material);
   }
 
   private removeMark(move: number): void {
     const mark = this.marks.get(move);
     if (!mark) return;
-    this.scene.remove(mark.body);
+    this.scene.remove(mark.body, mark.halo);
+    mark.body.material.dispose();
     if (mark.target) this.scene.remove(mark.target);
     this.marks.delete(move);
   }
@@ -783,9 +869,9 @@ export class TerminalScene {
   ): void {
     const { palette } = this;
     material.color.set(group ? palette.jobs[group] : base);
-    if (group) material.emissive.copy(glowing(palette.jobs[group], palette, 0.45));
+    if (group) material.emissive.copy(glowing(palette.jobs[group], palette, 0.3));
     else material.emissive.set('#000000');
-    material.emissiveIntensity = group ? (this.theme === 'dark' ? 0.9 : 0.3) : 0;
+    material.emissiveIntensity = group ? (this.theme === 'dark' ? 0.7 : 0.25) : 0;
   }
 
   private updateTrucks(): void {
@@ -881,11 +967,14 @@ export class TerminalScene {
 
   private colorBoxes(): void {
     const greys = this.palette.containers.map((value) => new THREE.Color(value));
-    const problem = glowing(this.palette.problem, this.palette, 0.6);
-    for (const { mesh, indexes } of Object.values(this.boxes)) {
+    const white = new THREE.Color(this.palette.reefer);
+    const problem = new THREE.Color(this.palette.problem);
+    for (const [style, { mesh, indexes }] of this.boxes) {
       indexes.forEach((container, instance) => {
         const marked = this.layers.problems && this.playback.isUrgent(container);
-        const grey = greys[(container * 7) % greys.length] ?? problem;
+        const grey = style.endsWith('reefer')
+          ? white
+          : (greys[(container * 5 + (container >> 3)) % greys.length] ?? white);
         mesh.setColorAt(instance, marked ? problem : grey);
       });
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -1049,7 +1138,7 @@ export class TerminalScene {
 
   private placeLabels(): void {
     for (const { group, label } of this.ships) {
-      const point = new THREE.Vector3(0, 27, -59).applyMatrix4(group.matrixWorld);
+      const point = new THREE.Vector3(0, 31, -54).applyMatrix4(group.matrixWorld);
       const inFront = point.clone().applyMatrix4(this.camera.matrixWorldInverse).z < 0;
       label.hidden = !group.visible || !inFront;
       if (label.hidden) continue;
@@ -1100,8 +1189,7 @@ export class TerminalScene {
     );
     this.raycaster.setFromCamera(pointer, this.camera);
     const targets: THREE.Object3D[] = [
-      this.boxes.twenty.mesh,
-      this.boxes.forty.mesh,
+      ...[...this.boxes.values()].map(({ mesh }) => mesh),
       ...[...this.marks.values()].map(({ body }) => body),
       ...[...this.shownTrucks.values()].map(({ group }) => group),
     ];
@@ -1112,7 +1200,7 @@ export class TerminalScene {
       const slot = this.plateSlots[hit.instanceId ?? -1];
       return slot ? { type: 'free', slot } : null;
     }
-    const boxes = Object.values(this.boxes).find(({ mesh }) => mesh === hit.object);
+    const boxes = [...this.boxes.values()].find(({ mesh }) => mesh === hit.object);
     const container: unknown = boxes
       ? boxes.indexes[hit.instanceId ?? -1]
       : (hit.object.userData.container ?? hit.object.parent?.userData.container);
