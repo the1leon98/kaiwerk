@@ -1448,8 +1448,9 @@ export class TerminalScene {
 
   private readonly render = (now: number): void => {
     this.frame = 0;
-    // A long pause, for example a hidden window, must not cause a jump.
-    const elapsed = this.lastFrame === 0 ? 0 : Math.min((now - this.lastFrame) / 1000, 0.1);
+    // A long pause, for example a hidden window, must not cause a jump. Slow computers with two
+    // or more pictures per second still show the right time.
+    const elapsed = this.lastFrame === 0 ? 0 : Math.min((now - this.lastFrame) / 1000, 0.5);
     this.lastFrame = now;
     if (this.speed > 0 && !this.playback.finished) {
       this.animation += elapsed;

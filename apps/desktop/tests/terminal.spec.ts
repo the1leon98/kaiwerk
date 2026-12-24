@@ -83,6 +83,8 @@ test('time passes, stops and starts again', async ({ page }) => {
   await page.getByRole('button', { name: 'Anhalten' }).click();
   await page.evaluate(() => window.kaiwerkScene?.skip(3600));
   await expect(clock).toHaveText(/^07:/);
+  // The day plays again at once. At this speed the first minute is long enough to be seen.
+  await page.getByRole('button', { name: '5×' }).click();
   await page.getByRole('button', { name: 'Tag neu starten' }).click();
   await expect(clock).toHaveText('06:00');
 });

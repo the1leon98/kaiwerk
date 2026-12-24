@@ -49,5 +49,6 @@ All notable changes to KAIWERK are listed here.
 - The views of all areas show more of their surroundings.
 
 ### Fixed
+- The simulated clock keeps its speed on slow computers.
 - Ships no longer overlap while they berth or leave.
 - The simulated day is the same on every operating system.
