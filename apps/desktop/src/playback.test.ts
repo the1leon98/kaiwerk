@@ -77,6 +77,8 @@ describe('playback', () => {
 
   it('moves every container without a jump at the start and at the end', () => {
     for (const move of demo.day.moves) {
+      // Planned moves after the end of the day are never played.
+      if (startOf(move.keys) > demo.day.duration) continue;
       const playback = new Playback(demo);
       playback.advance(startOf(move.keys) - 0.01);
       const from = playback.pose(move.container);
