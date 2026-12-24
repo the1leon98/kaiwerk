@@ -5,6 +5,7 @@
 
 use crate::angle::Angle;
 use std::f64::consts::PI;
+use std::ops::Range;
 
 use super::Key;
 use crate::geometry::{FAR, Point};
@@ -18,6 +19,8 @@ const ACCELERATION: f64 = 1.0;
 const GAP: f64 = 1.2;
 /// Free space around a vehicle in metres.
 const SPACE: f64 = 0.35;
+/// Trips are compared with others for this many seconds more than their delay so far.
+const LOOK_AHEAD: f64 = 30.0;
 /// The tractor turns in and out over this distance.
 const STEERING: f64 = 7.0;
 
@@ -81,9 +84,10 @@ pub struct Footprint {
 }
 
 impl Footprint {
-    fn new(x: f64, z: f64, heading: f64, from: f64, to: f64, half_width: f64) -> Self {
+    /// `ahead` is the direction as sine and cosine. The shape reaches from `from` to `to` in it.
+    fn new(x: f64, z: f64, ahead: (f64, f64), from: f64, to: f64, half_width: f64) -> Self {
         let middle = f64::midpoint(from, to);
-        let (sin, cos) = heading.sine_cosine();
+        let (sin, cos) = ahead;
         Self {
             x: x + sin * middle,
             z: z + cos * middle,
@@ -196,31 +200,39 @@ pub fn joint_angle(keys: &[Key], t: f64) -> f64 {
     if next == 0 {
         return 0.0;
     }
+    let share = keys
+        .get(next)
+        .map_or(0.0, |b| (t - keys[next - 1].t) / (b.t - keys[next - 1].t));
+    joint(keys.len() - 1, next - 1, share, |i| {
+        bend(&keys[i], &keys[i + 1])
+    })
+}
+
+/// The same for a place in part `at` of a path with `parts` parts, whose bends are known.
+fn joint(parts: usize, at: usize, share: f64, bend: impl Fn(usize) -> (f64, f64)) -> f64 {
     let mut sum = 0.0;
-    let mut add = |pair: (&Key, &Key), share: f64, left: &mut f64| {
-        let (curve, length) = bend(pair.0, pair.1);
+    let mut add = |i: usize, share: f64, left: &mut f64| {
+        let (curve, length) = bend(i);
         let part = (length * share).min(*left);
         sum += curve * part;
         *left -= part;
     };
-    let share = keys
-        .get(next)
-        .map_or(0.0, |b| (t - keys[next - 1].t) / (b.t - keys[next - 1].t));
     let mut left = STEERING / 2.0;
-    for i in (next - 1)..keys.len() - 1 {
-        let part = if i == next - 1 { 1.0 - share } else { 1.0 };
-        add((&keys[i], &keys[i + 1]), part, &mut left);
+    for i in at..parts {
+        add(i, if i == at { 1.0 - share } else { 1.0 }, &mut left);
         if left <= 0.0 {
             break;
         }
     }
     let mut left = STEERING / 2.0;
-    for i in (0..next.min(keys.len() - 1)).rev() {
-        let part = if i == next - 1 { share } else { 1.0 };
-        add((&keys[i], &keys[i + 1]), part, &mut left);
+    for i in (0..(at + 1).min(parts)).rev() {
+        add(i, if i == at { share } else { 1.0 }, &mut left);
         if left <= 0.0 {
             break;
         }
+    }
+    if sum == 0.0 {
+        return 0.0;
     }
     ((JOINT + AXLES) * sum / STEERING).arc_tangent()
 }
@@ -228,18 +240,31 @@ pub fn joint_angle(keys: &[Key], t: f64) -> f64 {
 /// Ground covered by a vehicle: one rectangle, or two for trailer and tractor.
 pub fn footprints(build: Build, keys: &[Key], t: f64) -> Vec<Footprint> {
     let at = pose(keys, t);
-    let (x, z, heading) = (at.at.x, at.at.z, at.heading);
+    let ahead = at.heading.sine_cosine();
+    let front = match build {
+        Build::Truck => (at.heading + joint_angle(keys, t)).sine_cosine(),
+        _ => ahead,
+    };
+    let (first, second) = shapes(build, at.at, ahead, front);
+    std::iter::once(first).chain(second).collect()
+}
+
+/// Rectangles of a vehicle. The tractor of a truck has the direction `front`.
+fn shapes(
+    build: Build,
+    at: Point,
+    ahead: (f64, f64),
+    front: (f64, f64),
+) -> (Footprint, Option<Footprint>) {
+    let shape = |from, to, half_width| Footprint::new(at.x, at.z, ahead, from, to, half_width);
     match build {
-        Build::Carrier => vec![Footprint::new(x, z, heading, -7.4, 7.4, 1.5)],
+        Build::Carrier => (shape(-7.4, 7.4, 1.5), None),
         // With a pallet on its forks.
-        Build::Forklift => vec![Footprint::new(x, z, heading, -2.2, 2.0, 0.65)],
+        Build::Forklift => (shape(-2.2, 2.0, 0.65), None),
         Build::Truck => {
-            let (sin, cos) = heading.sine_cosine();
-            let front = heading + joint_angle(keys, t);
-            vec![
-                Footprint::new(x, z, heading, -6.4, 6.2, 1.3),
-                Footprint::new(x + sin * JOINT, z + cos * JOINT, front, -1.0, 5.0, 1.3),
-            ]
+            let (x, z) = (at.x + ahead.0 * JOINT, at.z + ahead.1 * JOINT);
+            let tractor = Footprint::new(x, z, front, -1.0, 5.0, 1.3);
+            (shape(-6.4, 6.2, 1.3), Some(tractor))
         }
     }
 }
@@ -388,11 +413,6 @@ struct Bounds {
 }
 
 impl Bounds {
-    const NONE: Self = Self {
-        low: [f64::INFINITY; 2],
-        high: [f64::NEG_INFINITY; 2],
-    };
-
     fn of(shape: &Footprint) -> Self {
         let (sin, cos) = (shape.ahead[0].abs(), shape.ahead[1].abs());
         let x = sin * shape.half_length + cos * shape.half_width;
@@ -440,71 +460,106 @@ impl Claim {
 /// Neighbouring claims of one vehicle, so that most others can be skipped at once.
 #[derive(Debug, Clone)]
 struct Passage {
-    vehicle: usize,
+    vehicle: u32,
     from: f64,
     /// Endless as long as the departure is not planned.
     to: f64,
     bounds: Bounds,
-    claims: Vec<Claim>,
+    /// Its claims in the list of its trip.
+    claims: Range<u32>,
+    trip: u32,
 }
 
 impl Passage {
-    fn new(vehicle: usize, claim: Claim) -> Self {
-        let mut passage = Self {
-            vehicle,
-            from: claim.from,
-            to: claim.to,
-            bounds: Bounds::NONE,
-            claims: Vec::new(),
-        };
-        passage.add(claim);
-        passage
+    fn claims(&self) -> Range<usize> {
+        self.claims.start as usize..self.claims.end as usize
+    }
+}
+
+/// Ground used by a trip, in short pieces of time.
+#[derive(Debug, Clone, Default)]
+struct Trip {
+    /// Every passage with the column and the row of the cell where it starts.
+    passages: Vec<((usize, usize), Passage)>,
+    claims: Vec<Claim>,
+}
+
+impl Trip {
+    /// Adds a claim to the last passage, or starts the next one in another cell.
+    fn add(&mut self, vehicle: usize, claim: Claim) {
+        let cell = cell(claim.shape.x, claim.shape.z);
+        let index = self.claims.len() as u32;
+        self.claims.push(claim);
+        match self.passages.last_mut() {
+            Some((place, last)) if *place == cell => {
+                last.bounds = last.bounds.with(claim.bounds);
+                last.to = last.to.max(claim.to);
+                last.claims.end = index + 1;
+            }
+            _ => self.passages.push((
+                cell,
+                Passage {
+                    vehicle: vehicle as u32,
+                    from: claim.from,
+                    to: claim.to,
+                    bounds: claim.bounds,
+                    claims: index..index + 1,
+                    trip: 0,
+                },
+            )),
+        }
     }
 
-    fn add(&mut self, claim: Claim) {
-        self.bounds = self.bounds.with(claim.bounds);
-        self.to = self.to.max(claim.to);
-        self.claims.push(claim);
+    fn append(&mut self, other: Self) {
+        let offset = self.claims.len() as u32;
+        self.claims.extend(other.claims);
+        for (cell, mut passage) in other.passages {
+            passage.claims = passage.claims.start + offset..passage.claims.end + offset;
+            self.passages.push((cell, passage));
+        }
     }
 
     fn postpone(&mut self, delay: f64) {
-        self.from += delay;
-        self.to += delay;
+        for (_, passage) in &mut self.passages {
+            passage.from += delay;
+            passage.to += delay;
+        }
         for claim in &mut self.claims {
             claim.from += delay;
             claim.to += delay;
         }
     }
+}
 
-    /// Delays of this passage with which it meets another one, from and to.
-    fn conflict(&self, other: &Self, earliest: f64) -> Option<(f64, f64)> {
-        let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
-        for own in &self.claims {
-            if !own.bounds.overlap(&other.bounds) {
+/// Delays of a passage with which it meets another one, from and to.
+fn conflict(
+    own: &[Claim],
+    other: &[Claim],
+    passage: &Passage,
+    earliest: f64,
+) -> Option<(f64, f64)> {
+    let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
+    for own in own {
+        if !own.bounds.overlap(&passage.bounds) {
+            continue;
+        }
+        for claim in other {
+            if !claim.bounds.overlap(&own.bounds) {
                 continue;
             }
-            for claim in &other.claims {
-                let (from, to) = (claim.from - own.to - GAP, claim.to - own.from + GAP);
-                let known = hull.0 <= from && to <= hull.1;
-                if to > earliest
-                    && !known
-                    && claim.bounds.overlap(&own.bounds)
-                    && claim.shape.touches(&own.shape)
-                {
-                    hull = (hull.0.min(from), hull.1.max(to));
-                }
+            let (from, to) = (claim.from - own.to - GAP, claim.to - own.from + GAP);
+            let known = hull.0 <= from && to <= hull.1;
+            if to > earliest && !known && claim.shape.touches(&own.shape) {
+                hull = (hull.0.min(from), hull.1.max(to));
             }
         }
-        (hull.0 < hull.1).then_some((hull.0, hull.1 + 0.01))
     }
-
-    fn cell(&self) -> (usize, usize) {
-        let shape = self.claims[0].shape;
-        cell(shape.x, shape.z)
-    }
+    (hull.0 < hull.1).then_some((hull.0, hull.1 + 0.01))
 }
 
 const CELL: f64 = 24.0;
+/// No claim reaches further than this from its middle.
+const REACH: f64 = 9.5;
 const COLUMNS: usize = 100;
 const ROWS: usize = 46;
 
@@ -512,8 +567,12 @@ const ROWS: usize = 46;
 #[derive(Debug, Clone)]
 pub struct Traffic {
     cells: Vec<Vec<Passage>>,
+    /// Claims of every trip. Trips of the past are empty.
+    trips: Vec<Vec<Claim>>,
+    /// Trips that are not over yet, with their end.
+    current: Vec<(usize, f64)>,
     /// Vehicles without a planned departure and the cells they stand in.
-    staying: Vec<(usize, usize)>,
+    staying: Vec<(u32, usize)>,
     cleaned: f64,
 }
 
@@ -522,35 +581,71 @@ fn cell(x: f64, z: f64) -> (usize, usize) {
     (index(x + FAR + CELL, COLUMNS), index(z + CELL, ROWS))
 }
 
-/// Ground used by a trip, in short pieces of time.
-fn passages(vehicle: usize, build: Build, keys: &[Key]) -> Vec<Passage> {
+/// Ground used by a trip.
+fn ground(vehicle: usize, build: Build, keys: &[Key]) -> Trip {
+    let bends: Vec<(f64, f64)> = match build {
+        Build::Truck => keys
+            .windows(2)
+            .map(|pair| bend(&pair[0], &pair[1]))
+            .collect(),
+        _ => Vec::new(),
+    };
     // Trailer and tractor are in different cells at times, so each has its own list.
-    let mut lists: [Vec<Passage>; 2] = [Vec::new(), Vec::new()];
-    for pair in keys.windows(2) {
+    let (mut trip, mut tractor) = (Trip::default(), Trip::default());
+    // Enough for most trips, so that the lists rarely grow.
+    trip.claims.reserve(512);
+    for (index, pair) in keys.windows(2).enumerate() {
         let (a, b) = (pair[0], pair[1]);
         let way = (b.at.x - a.at.x).distance(b.at.z - a.at.z);
         let turn = (b.heading - a.heading).abs();
         let steps = (way / 3.0).max(turn / 0.12).ceil().max(1.0);
+        let straight = a.heading.sine_cosine();
         for step in 0..steps as usize {
             let time = |part: f64| a.t + (b.t - a.t) * (step as f64 + part) / steps;
-            let shapes = footprints(build, keys, time(0.5));
-            for (list, shape) in lists.iter_mut().zip(shapes) {
+            let t = time(0.5);
+            let (first, second) = if a.t <= t && t < b.t {
+                let share = (t - a.t) / (b.t - a.t);
+                let at = between(&a, &b, share);
+                let direction = |heading: f64| {
+                    if heading == a.heading {
+                        straight
+                    } else {
+                        heading.sine_cosine()
+                    }
+                };
+                let ahead = direction(at.heading);
+                let front = match build {
+                    Build::Truck => {
+                        direction(at.heading + joint(bends.len(), index, share, |i| bends[i]))
+                    }
+                    _ => ahead,
+                };
+                shapes(build, at.at, ahead, front)
+            } else {
+                // A part without a duration.
+                let list = footprints(build, keys, t);
+                (list[0], list.get(1).copied())
+            };
+            let claim = |shape: Footprint| {
                 let claimed = shape.grown(way / steps / 2.0 + SPACE, SPACE);
-                let claim = Claim::new(time(0.0), time(1.0), claimed);
-                match list.last_mut() {
-                    Some(last) if last.cell() == cell(shape.x, shape.z) => last.add(claim),
-                    _ => list.push(Passage::new(vehicle, claim)),
-                }
+                Claim::new(time(0.0), time(1.0), claimed)
+            };
+            trip.add(vehicle, claim(first));
+            if let Some(second) = second {
+                tractor.add(vehicle, claim(second));
             }
         }
     }
-    lists.into_iter().flatten().collect()
+    trip.append(tractor);
+    trip
 }
 
 impl Default for Traffic {
     fn default() -> Self {
         Self {
             cells: vec![Vec::new(); COLUMNS * ROWS],
+            trips: Vec::new(),
+            current: Vec::new(),
             staying: Vec::new(),
             cleaned: 0.0,
         }
@@ -560,77 +655,114 @@ impl Default for Traffic {
 impl Traffic {
     /// Forgets the past.
     pub fn clean(&mut self, now: f64) {
-        if now < self.cleaned + 60.0 {
+        if now < self.cleaned + 20.0 {
             return;
         }
         self.cleaned = now;
         for passages in &mut self.cells {
             passages.retain(|passage| passage.to > now - 5.0);
         }
+        let trips = &mut self.trips;
+        self.current.retain(|&(trip, end)| {
+            let needed = end > now - 5.0;
+            if !needed {
+                trips[trip] = Vec::new();
+            }
+            needed
+        });
     }
 
-    fn near(&self, own: &Passage) -> impl Iterator<Item = &Passage> {
-        let (column, row) = own.cell();
-        // The middle of every claim is in the cell, and no claim reaches out of it by half a cell.
-        let rows = row.saturating_sub(1)..=(row + 1).min(ROWS - 1);
-        let columns = column.saturating_sub(1)..=(column + 1).min(COLUMNS - 1);
-        rows.flat_map(move |r| columns.clone().map(move |c| r * COLUMNS + c))
-            .flat_map(|index| &self.cells[index])
-            .filter(|other| {
-                other.vehicle != own.vehicle
-                    && other.to.is_finite()
-                    && other.to > own.from - GAP
-                    && other.bounds.overlap(&own.bounds)
-            })
-    }
-
-    fn add(&mut self, passage: Passage) {
-        let (column, row) = passage.cell();
-        let index = row * COLUMNS + column;
-        if passage.to == f64::INFINITY {
-            self.staying.push((passage.vehicle, index));
+    /// Calls `visit` for passages of others in the way of `own` that start before `latest`.
+    fn near<'a>(&'a self, own: &Passage, latest: f64, mut visit: impl FnMut(&'a Passage)) {
+        // The middle of every claim is in the cell of its passage.
+        let Bounds { low, high } = own.bounds;
+        let (left, front) = cell(low[0] - REACH, low[1] - REACH);
+        let (right, back) = cell(high[0] + REACH, high[1] + REACH);
+        for row in front..=back {
+            for column in left..=right {
+                for other in &self.cells[row * COLUMNS + column] {
+                    if other.from > latest {
+                        break;
+                    }
+                    if other.to > own.from - GAP
+                        && other.bounds.overlap(&own.bounds)
+                        && other.vehicle != own.vehicle
+                        && other.to.is_finite()
+                    {
+                        visit(other);
+                    }
+                }
+            }
         }
-        self.cells[index].push(passage);
+    }
+
+    /// Reserves the ground of a trip.
+    fn add(&mut self, trip: Trip) {
+        let mut end = 0.0_f64;
+        for ((column, row), mut passage) in trip.passages {
+            end = end.max(passage.to);
+            let index = row * COLUMNS + column;
+            if passage.to == f64::INFINITY {
+                self.staying.push((passage.vehicle, index));
+            }
+            passage.trip = self.trips.len() as u32;
+            // Ordered by time, so that `near` can stop early.
+            let cell = &mut self.cells[index];
+            let place = cell.partition_point(|other| other.from <= passage.from);
+            cell.insert(place, passage);
+        }
+        self.current.push((self.trips.len(), end));
+        self.trips.push(trip.claims);
+    }
+
+    fn claims(&self, passage: &Passage) -> &[Claim] {
+        &self.trips[passage.trip as usize][passage.claims()]
     }
 
     /// Seconds a trip has to wait until nobody is in its way, and until nobody needs the place
     /// at its end any more. Vehicles without a planned departure do not count, they stand
     /// beside the lanes.
-    fn delay(&self, trip: &[Passage], goal: &[Passage]) -> f64 {
+    fn delay(&self, trip: &Trip, goal: &Trip) -> f64 {
         let mut delay: f64 = 0.0;
-        for own in goal {
-            for other in self.near(own) {
-                for claim in &other.claims {
-                    if claim.shape.touches(&own.claims[0].shape) {
+        for (_, own) in &goal.passages {
+            let place = goal.claims[own.claims.start as usize].shape;
+            self.near(own, f64::INFINITY, |other| {
+                for claim in self.claims(other) {
+                    if claim.shape.touches(&place) {
                         delay = delay.max(claim.to + GAP - own.from);
                     }
                 }
-            }
+            });
         }
-        // Pairs that may get in conflict, and the smallest delay for which they do. Most of them
-        // only matter for a longer delay than necessary and are never compared.
-        let mut pairs: Vec<(f64, &Passage, &Passage)> = trip
-            .iter()
-            .flat_map(|own| self.near(own).map(move |other| (own, other)))
-            .map(|(own, other)| (other.from - own.to - GAP, own, other))
-            .filter(|(_, own, other)| other.to - own.from + GAP > delay)
-            .collect();
         let earliest = delay;
         // Delays that do not work, from and to.
         let mut blocked: Vec<(f64, f64)> = Vec::new();
+        // Most passages only matter for a longer delay than necessary. They are looked up in
+        // steps of the delay, from `done` to `limit`, and never compared if it stays shorter.
+        let (mut done, mut limit) = (f64::NEG_INFINITY, delay);
         loop {
-            pairs.retain(|(from, own, other)| {
-                let matters = *from <= delay;
-                if matters && other.to - own.from + GAP > delay {
-                    blocked.extend(own.conflict(other, earliest));
-                }
-                !matters
-            });
-            blocked.retain(|(_, to)| *to > delay);
-            match blocked.iter().find(|(from, _)| *from <= delay) {
-                Some((_, to)) => delay = *to,
-                None => return delay,
+            for (_, own) in &trip.passages {
+                let claims = &trip.claims[own.claims()];
+                self.near(own, limit + own.to + GAP, |other| {
+                    let from = other.from - own.to - GAP;
+                    if from > done && from <= limit && other.to - own.from + GAP > delay {
+                        match conflict(claims, self.claims(other), other, earliest) {
+                            Some((from, to)) if from <= delay => delay = delay.max(to),
+                            later => blocked.extend(later),
+                        }
+                    }
+                });
             }
+            while let Some((_, to)) = blocked
+                .iter()
+                .find(|(from, to)| *from <= delay && *to > delay)
+            {
+                delay = *to;
+            }
+            if delay <= limit {
+                return delay;
+            }
+            (done, limit) = (limit, delay + LOOK_AHEAD);
         }
     }
 
@@ -638,55 +770,52 @@ impl Traffic {
     /// end. The first key frame is the departure.
     pub fn plan(&mut self, vehicle: usize, build: Build, from: Key, route: &Route) -> Vec<Key> {
         let mut keys = follow(build, from, route);
-        let mut trip = passages(vehicle, build, &keys);
+        let mut trip = ground(vehicle, build, &keys);
         let mut goal = stay(vehicle, build, &keys);
         let delay = self.delay(&trip, &goal);
         for key in &mut keys {
             key.t += delay;
         }
         self.leave(vehicle, keys[0].t);
-        for passage in trip.iter_mut().chain(&mut goal) {
-            passage.postpone(delay);
-        }
-        for passage in trip.into_iter().chain(goal) {
-            self.add(passage);
-        }
+        trip.postpone(delay);
+        goal.postpone(delay);
+        self.add(trip);
+        self.add(goal);
         keys
     }
 
     /// Reserves the way of a finished trip with all its stops. Returns the seconds it has to wait
     /// before. The places at both ends must be beside the ways of all others.
     pub fn reserve(&mut self, vehicle: usize, build: Build, keys: &[Key]) -> f64 {
-        let mut trip = passages(vehicle, build, keys);
-        let delay = self.delay(&trip, &[]);
-        for passage in &mut trip {
-            passage.postpone(delay);
-        }
-        for passage in trip {
-            self.add(passage);
-        }
+        let mut trip = ground(vehicle, build, keys);
+        let delay = self.delay(&trip, &Trip::default());
+        trip.postpone(delay);
+        self.add(trip);
         delay
     }
 
     /// A vehicle stands at the end of its path from now on.
     pub fn stay(&mut self, vehicle: usize, build: Build, keys: &[Key]) {
-        for passage in stay(vehicle, build, keys) {
-            self.add(passage);
-        }
+        self.add(stay(vehicle, build, keys));
     }
 
     /// Ends the stay of a vehicle at its place.
     pub fn leave(&mut self, vehicle: usize, t: f64) {
-        let cells = &mut self.cells;
+        let (cells, trips, current) = (&mut self.cells, &mut self.trips, &mut self.current);
         self.staying.retain(|&(staying, index)| {
-            if staying != vehicle {
+            if staying as usize != vehicle {
                 return true;
             }
             for passage in &mut cells[index] {
-                if passage.vehicle == vehicle && passage.to == f64::INFINITY {
+                if passage.vehicle == staying && passage.to == f64::INFINITY {
                     passage.to = t;
-                    for claim in &mut passage.claims {
+                    for claim in &mut trips[passage.trip as usize][passage.claims()] {
                         claim.to = t;
+                    }
+                    for (trip, end) in current.iter_mut() {
+                        if *trip == passage.trip as usize {
+                            *end = t;
+                        }
                     }
                 }
             }
@@ -696,13 +825,18 @@ impl Traffic {
 }
 
 /// The place at the end of a path, without an end.
-fn stay(vehicle: usize, build: Build, keys: &[Key]) -> Vec<Passage> {
-    footprints(build, keys, f64::INFINITY)
-        .into_iter()
-        .map(|shape| {
-            let from = keys[keys.len() - 1].t;
-            let claim = Claim::new(from, f64::INFINITY, shape.grown(SPACE, SPACE));
-            Passage::new(vehicle, claim)
-        })
-        .collect()
+fn stay(vehicle: usize, build: Build, keys: &[Key]) -> Trip {
+    let from = keys[keys.len() - 1].t;
+    let mut trip = Trip::default();
+    let mut tractor = Trip::default();
+    for (list, shape) in
+        [&mut trip, &mut tractor]
+            .into_iter()
+            .zip(footprints(build, keys, f64::INFINITY))
+    {
+        let claim = Claim::new(from, f64::INFINITY, shape.grown(SPACE, SPACE));
+        list.add(vehicle, claim);
+    }
+    trip.append(tractor);
+    trip
 }
