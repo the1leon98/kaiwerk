@@ -512,6 +512,8 @@ const ROWS: usize = 46;
 #[derive(Debug, Clone)]
 pub struct Traffic {
     cells: Vec<Vec<Passage>>,
+    /// Vehicles without a planned departure and the cells they stand in.
+    staying: Vec<(usize, usize)>,
     cleaned: f64,
 }
 
@@ -549,6 +551,7 @@ impl Default for Traffic {
     fn default() -> Self {
         Self {
             cells: vec![Vec::new(); COLUMNS * ROWS],
+            staying: Vec::new(),
             cleaned: 0.0,
         }
     }
@@ -583,7 +586,11 @@ impl Traffic {
 
     fn add(&mut self, passage: Passage) {
         let (column, row) = passage.cell();
-        self.cells[row * COLUMNS + column].push(passage);
+        let index = row * COLUMNS + column;
+        if passage.to == f64::INFINITY {
+            self.staying.push((passage.vehicle, index));
+        }
+        self.cells[index].push(passage);
     }
 
     /// Seconds a trip has to wait until nobody is in its way, and until nobody needs the place
@@ -600,25 +607,25 @@ impl Traffic {
                 }
             }
         }
-        // Pairs that may get in conflict, and the smallest delay for which they do.
+        // Pairs that may get in conflict, and the smallest delay for which they do. Most of them
+        // only matter for a longer delay than necessary and are never compared.
         let mut pairs: Vec<(f64, &Passage, &Passage)> = trip
             .iter()
             .flat_map(|own| self.near(own).map(move |other| (own, other)))
             .map(|(own, other)| (other.from - own.to - GAP, own, other))
             .filter(|(_, own, other)| other.to - own.from + GAP > delay)
             .collect();
-        pairs.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let earliest = delay;
-        // Most pairs only matter for a longer delay than necessary and are never compared.
-        let mut pairs = pairs.into_iter().peekable();
         // Delays that do not work, from and to.
         let mut blocked: Vec<(f64, f64)> = Vec::new();
         loop {
-            while let Some((_, own, other)) = pairs.next_if(|(from, ..)| *from <= delay) {
-                if other.to - own.from + GAP > delay {
+            pairs.retain(|(from, own, other)| {
+                let matters = *from <= delay;
+                if matters && other.to - own.from + GAP > delay {
                     blocked.extend(own.conflict(other, earliest));
                 }
-            }
+                !matters
+            });
             blocked.retain(|(_, to)| *to > delay);
             match blocked.iter().find(|(from, _)| *from <= delay) {
                 Some((_, to)) => delay = *to,
@@ -670,14 +677,21 @@ impl Traffic {
 
     /// Ends the stay of a vehicle at its place.
     pub fn leave(&mut self, vehicle: usize, t: f64) {
-        for passage in self.cells.iter_mut().flatten() {
-            if passage.vehicle == vehicle && passage.to == f64::INFINITY {
-                passage.to = t;
-                for claim in &mut passage.claims {
-                    claim.to = t;
+        let cells = &mut self.cells;
+        self.staying.retain(|&(staying, index)| {
+            if staying != vehicle {
+                return true;
+            }
+            for passage in &mut cells[index] {
+                if passage.vehicle == vehicle && passage.to == f64::INFINITY {
+                    passage.to = t;
+                    for claim in &mut passage.claims {
+                        claim.to = t;
+                    }
                 }
             }
-        }
+            false
+        });
     }
 }
 
