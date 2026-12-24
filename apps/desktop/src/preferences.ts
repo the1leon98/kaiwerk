@@ -13,8 +13,8 @@ export function readLanguage(): Language {
 
 export function readTheme(): Theme {
   const saved = localStorage.getItem(THEME_KEY);
-  if (saved === 'light' || saved === 'dark') return saved;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  // The glowing appearance on black is the standard, whatever Windows is set to.
+  return saved === 'light' ? 'light' : 'dark';
 }
 
 export function saveLanguage(language: Language): void {

@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { endOf, Playback, sample, startOf } from './playback';
+import { demo, small } from './testData';
+
+describe('path', () => {
+  const keys = small.day.moves[0]?.keys ?? [];
+
+  it('stays at its ends and moves evenly between key frames', () => {
+    expect(sample(keys, 0)).toEqual({ x: 0, y: 0, z: 0, heading: 0 });
+    expect(sample(keys, 4005).x).toBe(5);
+    expect(sample(keys, 4020)).toEqual({ x: 10, y: 10, z: 0, heading: 0.5 });
+    expect(sample(keys, 9999)).toEqual({ x: 10, y: 20, z: 0, heading: 1 });
+  });
+});
+
+describe('playback', () => {
+  it('starts with exactly the yard of the core', () => {
+    const { yard } = new Playback(demo).summary();
+    const { start } = demo;
+    expect(yard.containers).toBe(start.containers.length);
+    expect(yard.usedTeu).toBe(start.usedTeu);
+    expect(yard.freeSlots).toEqual(start.freeSlots);
+    start.containers.forEach((container, index) => {
+      expect(yard.blockedBy.get(index) ?? 0).toBe(container.blockedBy);
+    });
+  });
+
+  it('takes a container out of the yard while it moves and puts it down at the target', () => {
+    const playback = new Playback(small);
+    expect(playback.yard().containers).toBe(3);
+    expect(playback.advance(4005)).toEqual([2]);
+    expect(playback.active).toEqual([0]);
+    expect(playback.moveOf(2)).toBe(0);
+    expect(playback.yard().containers).toBe(2);
+    expect(playback.pose(2)?.x).toBe(5);
+
+    expect(playback.advance(1000)).toEqual([2]);
+    expect(playback.active).toEqual([]);
+    expect(playback.place(2)).toEqual(small.day.moves[0]?.to);
+    expect(playback.summary().extraMoves).toBe(1);
+    expect(playback.yard().containers).toBe(3);
+  });
+
+  it('gives the same result in one jump and in many small steps', () => {
+    const jump = new Playback(demo);
+    jump.advance(5000);
+    const steps = new Playback(demo);
+    for (let i = 0; i < 500; i += 1) steps.advance(10);
+    expect(steps.summary()).toEqual(jump.summary());
+  });
+
+  it('moves every container without a jump at the start and at the end', () => {
+    for (const move of demo.day.moves) {
+      const playback = new Playback(demo);
+      playback.advance(startOf(move.keys) - 0.01);
+      const from = playback.pose(move.container);
+      const start = sample(move.keys, startOf(move.keys));
+      if (move.from.type !== 'truck') {
+        expect(Math.hypot((from?.x ?? 0) - start.x, (from?.z ?? 0) - start.z)).toBeLessThan(0.3);
+      }
+      if (endOf(move.keys) > demo.day.duration || move.to.type === 'truck') continue;
+      playback.advance(endOf(move.keys) - playback.time);
+      const rest = playback.pose(move.container);
+      const end = sample(move.keys, endOf(move.keys));
+      expect(Math.hypot((rest?.x ?? 0) - end.x, (rest?.z ?? 0) - end.z)).toBeLessThan(0.3);
+    }
+  });
+
+  it('shows a ship arriving and then at work', () => {
+    const playback = new Playback(demo);
+    const index = demo.day.ships.findIndex((ship) => ship.arrives > 0);
+    const ship = demo.day.ships[index];
+    if (!ship) throw new Error('The demo needs an arriving ship');
+    expect(playback.shipStatus(index)).toBeNull();
+    playback.advance(ship.arrives + 1);
+    expect(playback.shipStatus(index)).toBe('arriving');
+    playback.advance(ship.berthed - playback.time);
+    expect(playback.shipStatus(index)).toBe('working');
+  });
+
+  it('stops at the end and can start again', () => {
+    const playback = new Playback(demo);
+    const start = playback.summary();
+    playback.advance(1e6);
+    expect(playback.finished).toBe(true);
+    expect(playback.time).toBe(demo.day.duration);
+    playback.restart();
+    expect(playback.summary()).toEqual(start);
+  });
+
+  it('marks covered containers as urgent only shortly before departure', () => {
+    const playback = new Playback(small);
+    expect(playback.yard().blockedBy.get(1)).toBe(1);
+    expect(playback.isUrgent(1)).toBe(false);
+    playback.advance(3600);
+    expect(playback.isUrgent(1)).toBe(true);
+    expect(playback.isUrgent(2)).toBe(false);
+  });
+});

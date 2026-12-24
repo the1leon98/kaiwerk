@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::container::Container;
+use crate::geometry::Geometry;
 use crate::layout::{Slot, TerminalLayout};
 use crate::yard::Yard;
 
@@ -12,6 +13,7 @@ pub struct TerminalSnapshot {
     /// Always true as long as KAIWERK has no connection to a real terminal.
     pub simulated: bool,
     pub layout: TerminalLayout,
+    pub geometry: Geometry,
     pub containers: Vec<ContainerView>,
     /// Next free position of every stack that is not full.
     pub free_slots: Vec<Slot>,
@@ -41,6 +43,7 @@ impl TerminalSnapshot {
         Self {
             simulated: true,
             layout: yard.layout().clone(),
+            geometry: Geometry::new(yard.layout()),
             containers,
             free_slots: yard.next_free_slots(),
             capacity_teu: yard.layout().capacity_teu(),

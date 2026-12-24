@@ -1,17 +1,23 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Translate } from '../i18n';
-import { moveSelection, type Direction, type Selection, type TerminalSnapshot } from '../model';
+import type { Selection } from '../model';
+import type { Playback, Summary } from '../playback';
 import type { Theme } from '../preferences';
+import { moveSelection, type Direction } from '../selection';
 import { TerminalScene, type Focus, type Layers } from './TerminalScene';
 
 interface Props {
   t: Translate;
-  snapshot: TerminalSnapshot;
+  playback: Playback;
   theme: Theme;
   layers: Layers;
+  speed: number;
+  /** Changes when the day should start again. */
+  run: number;
   selection: Selection | null;
   focus: Focus;
   onSelect: (selection: Selection | null) => void;
+  onTick: (summary: Summary) => void;
 }
 
 declare global {
@@ -31,18 +37,22 @@ const KEYS: Partial<Record<string, Direction>> = {
 };
 
 export function SceneView(props: Props) {
-  const { t, snapshot, theme, layers, selection, focus, onSelect } = props;
+  const { t, playback, theme, layers, speed, run, selection, focus, onSelect, onTick } = props;
   const host = useRef<HTMLDivElement>(null);
   const [scene, setScene] = useState<TerminalScene | null>(null);
   const [failed, setFailed] = useState(false);
   const handlePick = useEffectEvent(onSelect);
+  const handleTick = useEffectEvent(onTick);
 
   useEffect(() => {
     const element = host.current;
     if (!element) return;
     let created: TerminalScene;
     try {
-      created = new TerminalScene(element, snapshot, (picked) => handlePick(picked));
+      created = new TerminalScene(element, playback, {
+        onPick: (picked) => handlePick(picked),
+        onTick: (summary) => handleTick(summary),
+      });
     } catch (error) {
       console.error(error);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- WebGL can only be probed here
@@ -55,12 +65,17 @@ export function SceneView(props: Props) {
       created.dispose();
       setScene(null);
     };
-  }, [snapshot]);
+  }, [playback]);
 
   useEffect(() => scene?.setTheme(theme), [scene, theme]);
   useEffect(() => scene?.setLayers(layers), [scene, layers]);
+  useEffect(() => scene?.setSpeed(speed), [scene, speed]);
+  useEffect(() => scene?.setStatusText((status) => t(`ship${status}`)), [scene, t]);
   useEffect(() => scene?.setSelection(selection), [scene, selection]);
   useEffect(() => scene?.focusOn(focus), [scene, focus]);
+  useEffect(() => {
+    if (run > 0) scene?.restart();
+  }, [scene, run]);
 
   if (failed) {
     return (
@@ -70,22 +85,19 @@ export function SceneView(props: Props) {
     );
   }
   return (
-    <>
-      <div
-        ref={host}
-        className="scene"
-        role="application"
-        aria-label={t('sceneLabel')}
-        tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') onSelect(null);
-          const direction = KEYS[event.key];
-          if (!direction) return;
-          event.preventDefault();
-          onSelect(moveSelection(snapshot, selection, direction));
-        }}
-      />
-      <p className="help">{t('sceneHelp')}</p>
-    </>
+    <div
+      ref={host}
+      className="scene"
+      role="application"
+      aria-label={t('sceneLabel')}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onSelect(null);
+        const direction = KEYS[event.key];
+        if (!direction) return;
+        event.preventDefault();
+        onSelect(moveSelection(playback, selection, direction));
+      }}
+    />
   );
 }

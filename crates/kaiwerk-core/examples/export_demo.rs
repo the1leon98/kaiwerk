@@ -1,11 +1,10 @@
-//! Prints the demo terminal as JSON. The frontend tests use this file:
+//! Prints the first hours of the demo day as JSON. The frontend tests use this file:
 //! `cargo run -p kaiwerk-core --example export_demo > apps/desktop/fixtures/demo.json`
 
-use kaiwerk_core::TerminalSnapshot;
-use kaiwerk_core::demo::{DEMO_SEED, demo_yard};
+use kaiwerk_core::demo::{DEMO_SEED, FIXTURE_HOURS, demo_day};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let snapshot = TerminalSnapshot::simulated(&demo_yard(DEMO_SEED)?);
-    println!("{}", serde_json::to_string(&snapshot)?);
+    let demo = demo_day(DEMO_SEED, FIXTURE_HOURS)?;
+    println!("{}", serde_json::to_string(&demo)?);
     Ok(())
 }

@@ -1,13 +1,13 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { TerminalSnapshot } from './model';
+import type { DemoDay } from './model';
 
-/** Loads the terminal from the Rust core. */
-export async function loadTerminal(): Promise<TerminalSnapshot> {
-  if (isTauri()) return invoke<TerminalSnapshot>('load_terminal');
+/** Loads the simulated day from the Rust core. */
+export async function loadDay(): Promise<DemoDay> {
+  if (isTauri()) return invoke<DemoDay>('load_day');
   if (import.meta.env.DEV) {
     // Browser preview during development and in tests: saved output of the same core.
     const fixture = await import('../fixtures/demo.json');
-    return fixture.default as TerminalSnapshot;
+    return fixture.default as unknown as DemoDay;
   }
   throw new Error('KAIWERK has to run as a desktop app.');
 }

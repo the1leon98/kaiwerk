@@ -1,24 +1,53 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fixture from '../fixtures/demo.json';
 import { App } from './App';
-import { loadTerminal } from './load';
-import type { TerminalSnapshot } from './model';
+import { loadDay } from './load';
+import type { DemoDay } from './model';
+import type { Playback, Summary } from './playback';
 
 vi.mock('./load');
+const scene = vi.hoisted(() => ({
+  props: null as null | {
+    playback: Playback;
+    speed: number;
+    run: number;
+    onTick: (summary: Summary) => void;
+  },
+}));
 // jsdom has no WebGL. The 3D scene is covered by the Playwright tests.
-vi.mock('./scene/SceneView', () => ({ SceneView: () => <div data-testid="scene" /> }));
+vi.mock('./scene/SceneView', () => ({
+  SceneView: (props: NonNullable<typeof scene.props>) => {
+    scene.props = props;
+    return <div data-testid="scene" />;
+  },
+}));
 
-const demo = fixture as TerminalSnapshot;
-const load = vi.mocked(loadTerminal);
+const demo = fixture as unknown as DemoDay;
+const load = vi.mocked(loadDay);
+let reducedMotion = false;
 
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('kaiwerk.language', 'de');
-  localStorage.setItem('kaiwerk.theme', 'light');
+  reducedMotion = false;
+  window.matchMedia = vi.fn(
+    (query: string) => ({ matches: reducedMotion, media: query }) as MediaQueryList,
+  );
   load.mockReset().mockResolvedValue(demo);
 });
 afterEach(cleanup);
+
+/** Lets simulated time pass the way the scene does. */
+function pass(seconds: number): Playback {
+  const { props } = scene;
+  if (!props) throw new Error('The scene is not shown');
+  act(() => {
+    props.playback.advance(seconds);
+    props.onTick(props.playback.summary());
+  });
+  return props.playback;
+}
 
 it('always says that the data is simulated', async () => {
   render(<App />);
@@ -28,21 +57,22 @@ it('always says that the data is simulated', async () => {
 
 it('switches the language and remembers it', async () => {
   const view = render(<App />);
-  fireEvent.click(screen.getByRole('button', { name: 'Switch to English' }));
-  expect(await screen.findByText('Occupancy')).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Switch to English' }));
+  expect(screen.getByText('Containers in the yard')).toBeTruthy();
   expect(document.documentElement.lang).toBe('en');
   view.unmount();
   render(<App />);
-  expect(await screen.findByText('Occupancy')).toBeTruthy();
+  expect(await screen.findByText('Containers in the yard')).toBeTruthy();
 });
 
-it('switches the appearance and remembers it', async () => {
+it('starts dark, switches the appearance and remembers it', async () => {
   const view = render(<App />);
-  fireEvent.click(screen.getByRole('button', { name: 'Dunkle Darstellung' }));
   expect(document.documentElement.dataset.theme).toBe('dark');
+  fireEvent.click(await screen.findByRole('button', { name: 'Helle Darstellung' }));
+  expect(document.documentElement.dataset.theme).toBe('light');
   view.unmount();
   render(<App />);
-  expect(document.documentElement.dataset.theme).toBe('dark');
+  expect(document.documentElement.dataset.theme).toBe('light');
   await screen.findByTestId('scene');
 });
 
@@ -55,7 +85,7 @@ it('explains a loading error and can try again', async () => {
 });
 
 it('finds a container and shows its details', async () => {
-  const target = demo.containers.find((container) => container.blockedBy === 2);
+  const target = demo.start.containers.find((container) => container.blockedBy === 2);
   if (!target) throw new Error('The demo needs a container with two blockers');
   render(<App />);
   const search = await screen.findByRole('searchbox');
@@ -72,5 +102,38 @@ it('says when a number does not exist', async () => {
   const search = await screen.findByRole('searchbox');
   fireEvent.focus(search);
   fireEvent.change(search, { target: { value: 'ABCD9999999' } });
-  expect(screen.getByText('Kein Container mit dieser Nummer')).toBeTruthy();
+  expect(screen.getByText('Kein Container mit dieser Nummer im Terminal')).toBeTruthy();
+});
+
+it('lists running jobs and shows where the container goes', async () => {
+  render(<App />);
+  await screen.findByTestId('scene');
+  const playback = pass(330);
+  const move = playback.move(playback.active[0] ?? -1);
+  const id = playback.containers[move.container]?.id ?? '';
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${id}`) }));
+  expect(screen.getByRole('heading', { name: id })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Verfolgen' })).toBeTruthy();
+  expect(screen.getByTitle('Simulierte Uhrzeit').textContent).toBe('06:05');
+});
+
+it('pauses, changes the speed and starts the day again', async () => {
+  render(<App />);
+  await screen.findByTestId('scene');
+  expect(scene.props?.speed).toBe(20);
+  fireEvent.click(screen.getByRole('button', { name: '60×' }));
+  expect(scene.props?.speed).toBe(60);
+  fireEvent.click(screen.getByRole('button', { name: 'Anhalten' }));
+  expect(scene.props?.speed).toBe(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Tag neu starten' }));
+  expect(scene.props?.speed).toBe(60);
+  expect(scene.props?.run).toBe(1);
+});
+
+it('waits for the user when reduced motion is wanted', async () => {
+  reducedMotion = true;
+  render(<App />);
+  await screen.findByTestId('scene');
+  expect(scene.props?.speed).toBe(0);
+  expect(screen.getByRole('button', { name: 'Abspielen' })).toBeTruthy();
 });

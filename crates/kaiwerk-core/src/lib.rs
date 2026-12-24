@@ -5,9 +5,12 @@
 
 pub mod container;
 pub mod demo;
+pub mod geometry;
 pub mod layout;
 mod rng;
+pub mod simulation;
 pub mod snapshot;
+mod stacks;
 pub mod yard;
 
 pub use container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};

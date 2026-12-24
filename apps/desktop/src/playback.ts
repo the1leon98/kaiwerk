@@ -1,0 +1,282 @@
+import {
+  baysOf,
+  jobGroup,
+  slotPoint,
+  type ContainerInfo,
+  type DemoDay,
+  type JobGroup,
+  type Key,
+  type Move,
+  type Place,
+  type Slot,
+} from './model';
+
+export interface Pose {
+  x: number;
+  y: number;
+  z: number;
+  heading: number;
+}
+
+/** Position on a path at a given time. Before and after the path its ends apply. */
+export function sample(keys: Key[], time: number): Pose {
+  let low = 0;
+  let high = keys.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((keys[middle]?.[0] ?? 0) <= time) low = middle;
+    else high = middle - 1;
+  }
+  const a = keys[low];
+  if (!a) throw new Error('A path needs at least one key frame');
+  const b = keys[low + 1];
+  const share = b && time > a[0] ? (time - a[0]) / (b[0] - a[0]) : 0;
+  const mix = (i: 1 | 2 | 3 | 4) => (b ? a[i] + (b[i] - a[i]) * share : a[i]);
+  return { x: mix(1), y: mix(2), z: mix(3), heading: mix(4) };
+}
+
+export function startOf(keys: Key[]): number {
+  return keys[0]?.[0] ?? 0;
+}
+
+export function endOf(keys: Key[]): number {
+  return keys[keys.length - 1]?.[0] ?? 0;
+}
+
+export type ShipStatus = 'arriving' | 'working' | 'leaving';
+
+export interface YardState {
+  usedTeu: number;
+  containers: number;
+  /** Used share per block, from 0 to 1. */
+  fill: number[];
+  /** Next free position of every stack that is not full. */
+  freeSlots: Slot[];
+  /** Containers above that leave later, by container index. */
+  blockedBy: Map<number, number>;
+}
+
+/** What the panels show. A new object for every update. */
+export interface Summary {
+  time: number;
+  finished: boolean;
+  ships: { index: number; status: ShipStatus }[];
+  trucks: number;
+  jobs: { move: number; group: JobGroup }[];
+  extraMoves: number;
+  yard: YardState;
+}
+
+/** Plays the timetable of the core. It only moves forward or starts again. */
+export class Playback {
+  readonly containers: ContainerInfo[];
+  time = 0;
+  /** Indexes of the moves that are under way. */
+  active: number[] = [];
+  private places: Place[] = [];
+  private moving: (number | null)[] = [];
+  private next = 0;
+  private extraMoves = 0;
+  private yardCache: YardState | null = null;
+
+  constructor(readonly demo: DemoDay) {
+    this.containers = [...demo.start.containers, ...demo.day.arrivals];
+    this.restart();
+  }
+
+  get finished(): boolean {
+    return this.time >= this.demo.day.duration;
+  }
+
+  restart(): void {
+    const { start, day } = this.demo;
+    this.time = 0;
+    this.active = [];
+    this.next = 0;
+    this.extraMoves = 0;
+    this.yardCache = null;
+    this.places = [
+      ...start.containers.map(({ slot }): Place => ({ type: 'yard', slot })),
+      ...day.arrivals.map(({ from }) => from),
+    ];
+    this.moving = this.places.map(() => null);
+  }
+
+  /** Moves the time forward. Returns the containers whose resting place changed. */
+  advance(seconds: number): number[] {
+    const { moves, duration } = this.demo.day;
+    this.time = Math.min(this.time + Math.max(0, seconds), duration);
+    const changed: number[] = [];
+    for (;;) {
+      const move = moves[this.next];
+      if (!move || startOf(move.keys) > this.time) break;
+      this.active.push(this.next);
+      this.next += 1;
+    }
+    this.active = this.active.filter((index) => {
+      const move = this.move(index);
+      const done = endOf(move.keys) <= this.time;
+      if (done) {
+        this.places[move.container] = move.to;
+        this.moving[move.container] = null;
+        if (move.kind === 'rehandle') this.extraMoves += 1;
+      } else if (this.moving[move.container] !== index) {
+        this.moving[move.container] = index;
+      } else {
+        return true;
+      }
+      changed.push(move.container);
+      return !done;
+    });
+    if (changed.length > 0) this.yardCache = null;
+    return changed;
+  }
+
+  move(index: number): Move {
+    const move = this.demo.day.moves[index];
+    if (!move) throw new Error(`Unknown move ${index}`);
+    return move;
+  }
+
+  /** The move a container is part of right now. */
+  moveOf(container: number): number | null {
+    return this.moving[container] ?? null;
+  }
+
+  place(container: number): Place {
+    const place = this.places[container];
+    if (!place) throw new Error(`Unknown container ${container}`);
+    return place;
+  }
+
+  /** Position of a container, or null while it is outside the terminal. */
+  pose(container: number): Pose | null {
+    const moving = this.moveOf(container);
+    if (moving !== null) return sample(this.move(moving).keys, this.time);
+    const place = this.place(container);
+    const info = this.containers[container];
+    if (place.type === 'yard' && info) {
+      return { ...slotPoint(this.demo.start, place.slot, baysOf(info)), heading: 0 };
+    }
+    if (place.type !== 'ship') return null;
+    const ship = this.shipPose(place.ship);
+    return (
+      ship && {
+        x: ship.x + place.at.x,
+        y: place.at.y,
+        z: ship.z + place.at.z,
+        heading: ship.heading,
+      }
+    );
+  }
+
+  shipPose(index: number): Pose | null {
+    const keys = this.demo.day.ships[index]?.keys;
+    if (!keys || !this.isWithin(keys)) return null;
+    return sample(keys, this.time);
+  }
+
+  truckPose(index: number): Pose | null {
+    const keys = this.demo.day.trucks[index];
+    if (!keys || keys.length === 0 || !this.isWithin(keys)) return null;
+    return sample(keys, this.time);
+  }
+
+  shipStatus(index: number): ShipStatus | null {
+    const ship = this.demo.day.ships[index];
+    if (!ship || !this.shipPose(index)) return null;
+    if (this.time < ship.berthed) return 'arriving';
+    return ship.departs !== null && this.time >= ship.departs ? 'leaving' : 'working';
+  }
+
+  yard(): YardState {
+    this.yardCache ??= this.readYard();
+    return this.yardCache;
+  }
+
+  summary(): Summary {
+    const { ships, trucks } = this.demo.day;
+    return {
+      time: this.time,
+      finished: this.finished,
+      ships: ships.flatMap((_, index) => {
+        const status = this.shipStatus(index);
+        return status ? [{ index, status }] : [];
+      }),
+      trucks: trucks.filter((_, index) => this.truckPose(index)).length,
+      jobs: this.active.map((move) => ({ move, group: jobGroup(this.move(move).kind) })),
+      extraMoves: this.extraMoves,
+      yard: this.yard(),
+    };
+  }
+
+  private isWithin(keys: Key[]): boolean {
+    // A ship that has no departure yet stays at its last position.
+    return startOf(keys) <= this.time && (this.time < endOf(keys) || this.finishedPathStays(keys));
+  }
+
+  private finishedPathStays(keys: Key[]): boolean {
+    return this.demo.day.ships.some((ship) => ship.keys === keys && ship.departs === null);
+  }
+
+  private readYard(): YardState {
+    const { layout } = this.demo.start;
+    const stacks = layout.blocks.map((block) =>
+      Array.from({ length: block.bays * block.rows }, (): number[] => []),
+    );
+    let usedTeu = 0;
+    let containers = 0;
+    const used = layout.blocks.map(() => 0);
+    this.containers.forEach((info, index) => {
+      const place = this.place(index);
+      if (place.type !== 'yard' || this.moveOf(index) !== null) return;
+      const { block, bay, row, tier } = place.slot;
+      const bays = baysOf(info);
+      containers += 1;
+      usedTeu += bays;
+      used[block] = (used[block] ?? 0) + bays;
+      const rows = layout.blocks[block]?.rows ?? 0;
+      for (let part = 0; part < bays; part += 1) {
+        const stack = stacks[block]?.[(bay + part) * rows + row];
+        if (stack) stack[tier] = index;
+      }
+    });
+
+    const freeSlots: Slot[] = [];
+    const blockedBy = new Map<number, number>();
+    layout.blocks.forEach((block, blockIndex) => {
+      stacks[blockIndex]?.forEach((stack, position) => {
+        const bay = Math.floor(position / block.rows);
+        const row = position % block.rows;
+        if (stack.length < block.tiers) {
+          freeSlots.push({ block: blockIndex, bay, row, tier: stack.length });
+        }
+        stack.forEach((index, tier) => {
+          const hours = this.containers[index]?.departsInHours ?? 0;
+          const count = stack
+            .slice(tier + 1)
+            .filter((above) => (this.containers[above]?.departsInHours ?? 0) > hours).length;
+          if (count > 0) blockedBy.set(index, count);
+        });
+      });
+    });
+    return {
+      usedTeu,
+      containers,
+      fill: layout.blocks.map(
+        (block, index) => (used[index] ?? 0) / (block.bays * block.rows * block.tiers),
+      ),
+      freeSlots,
+      blockedBy,
+    };
+  }
+
+  /** Blocked containers count as urgent when they leave within this many hours. */
+  static readonly URGENT_HOURS = 12;
+
+  isUrgent(container: number): boolean {
+    const info = this.containers[container];
+    if (!info || !this.yard().blockedBy.has(container)) return false;
+    return info.departsInHours - this.time / 3600 <= Playback.URGENT_HOURS;
+  }
+}

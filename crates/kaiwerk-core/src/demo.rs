@@ -1,11 +1,32 @@
 //! An invented terminal with reproducible demo data.
 
+use serde::Serialize;
+
 use crate::container::{Container, ContainerId, ContainerKind, ContainerSize, Departure};
 use crate::layout::{Block, Slot, TerminalLayout};
 use crate::rng::Rng;
+use crate::simulation::{Day, simulate};
+use crate::snapshot::TerminalSnapshot;
 use crate::yard::{Yard, YardError};
 
 pub const DEMO_SEED: u64 = 20_261_224;
+/// The saved copy for the frontend tests is short to keep the file small.
+pub const FIXTURE_HOURS: u16 = 2;
+
+/// The demo terminal at the start of the day and everything that happens afterwards.
+#[derive(Debug, Clone, Serialize)]
+pub struct DemoDay {
+    pub start: TerminalSnapshot,
+    pub day: Day,
+}
+
+pub fn demo_day(seed: u64, hours: u16) -> Result<DemoDay, YardError> {
+    let yard = demo_yard(seed)?;
+    Ok(DemoDay {
+        start: TerminalSnapshot::simulated(&yard),
+        day: simulate(&yard, seed, hours),
+    })
+}
 
 /// Invented owner prefixes, used for demo data only.
 const PREFIXES: [&str; 4] = ["KWDU", "KWEU", "KWFU", "KWGU"];

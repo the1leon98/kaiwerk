@@ -28,10 +28,10 @@ suggest storage positions that avoid extra moves, with a reason for every sugges
 
 | | |
 |---|---|
-| **See the yard** | An interactive 3D model in white, grey and black. Color marks only what matters: free positions, the selection and containers that need extra moves. |
+| **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays dark. |
 | **Suggest and explain** | Every storage suggestion comes with a reason, and a person confirms or rejects it. *(planned)* |
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. *(planned)* |
-| **Local first** | Simulation and planning run on your computer, without an external AI service. *(planned)* |
+| **Local first** | The simulation runs on your computer, without an external service. Planning will too. *(planned)* |
 
 ## Screenshots
 
@@ -53,7 +53,7 @@ These images come from the running Windows app with simulated demo data.
 
 ```mermaid
 flowchart LR
-  core["Rust core<br/>terminal model"] --> shell["Tauri 2 shell"]
+  core["Rust core<br/>terminal model and simulated day"] --> shell["Tauri 2 shell"]
   shell --> ui["React interface"]
   ui --> scene["Three.js scene"]
 ```
@@ -70,7 +70,7 @@ flowchart LR
 ## Roadmap
 
 - [x] Sprint 1: explore the terminal in 3D
-- [ ] Sprint 2: play a simulated day with ships, trucks and cranes
+- [x] Sprint 2: play a simulated day with ships, trucks and cranes
 - [ ] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
 - [ ] Sprint 4: learn pickup times
 - [ ] Sprint 5: crane maintenance

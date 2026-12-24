@@ -1,23 +1,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import {
-  baysOf,
-  isUrgent,
-  type Container,
-  type Selection,
-  type Slot,
-  type TerminalSnapshot,
-} from '../model';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { jobGroup, slotPoint, type JobGroup, type Selection, type Slot } from '../model';
 import type { Theme } from '../preferences';
-import {
-  blockCenterX,
-  blockWidth,
-  CONTAINER,
-  PITCH,
-  slotPoint,
-  YARD_START,
-  yardSize,
-} from './positions';
+import { sample, type Playback, type Pose, type ShipStatus, type Summary } from '../playback';
+import { glowing, PALETTES, type Palette } from './palette';
+import * as parts from './parts';
+import { RouteLines } from './RouteLines';
 
 export interface Layers {
   free: boolean;
@@ -25,111 +20,201 @@ export interface Layers {
 }
 
 export type Focus =
-  | { type: 'overview' | 'top' | 'quay' }
+  | { type: 'overview' | 'quay' | 'yard' | 'gate' | 'top' }
   | { type: 'block'; block: number }
   | { type: 'selection'; selection: Selection };
 
-const PALETTES = {
-  light: {
-    sky: '#e4e6e9',
-    water: '#b4b9c1',
-    ground: '#dcdee1',
-    pad: '#cbced2',
-    steel: '#4b4e55',
-    label: '#17181a',
-    containers: ['#ffffff', '#f0f1f2', '#dfe1e4', '#c3c6cb', '#8f939a'],
-    free: ['#c3d9f8', '#8fb9f5', '#5595f2', '#1c6be0'],
-    selected: '#f56a00',
-    problem: '#dc2435',
-    ambient: 1.7,
-    sun: 2.4,
-  },
-  dark: {
-    sky: '#0f1012',
-    water: '#050506',
-    ground: '#1b1c1f',
-    pad: '#242629',
-    steel: '#8b8f97',
-    label: '#d5d7db',
-    containers: ['#7d8188', '#6b6f76', '#5b5e65', '#4a4d53', '#3a3d42'],
-    free: ['#2b3f5e', '#2f5590', '#3572c9', '#4a95ff'],
-    selected: '#ff8a2b',
-    problem: '#ff4757',
-    ambient: 1.5,
-    sun: 2.2,
-  },
-} as const;
+export interface SceneEvents {
+  onPick: (selection: Selection | null) => void;
+  /** Called a few times per second while time passes, and after every jump. */
+  onTick: (summary: Summary) => void;
+}
 
-type Palette = (typeof PALETTES)[Theme];
-
-/** Height of the thin plate that marks a free position. */
+const BOX = { width: 2.44, height: 2.59, twenty: 6.06, forty: 12.19 } as const;
 const PLATE = 0.18;
-const FLIGHT_MS = 700;
+const FLIGHT_MS = 900;
+const TICK_MS = 250;
+const WATER_LEVEL = -4;
+const TRUCK_POOL = 40;
+const JOB_GROUPS: JobGroup[] = ['import', 'export', 'truck', 'rehandle'];
+/** The left panel covers part of the picture, so the middle of the scene moves to the right. */
+const PANEL_SHIFT = 120;
 
-/**
- * Draws the terminal. It renders only when something changes, so the graphics card
- * rests while nobody moves the view.
- */
+interface View {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+}
+
+interface GlowSet {
+  body: THREE.MeshBasicMaterial;
+  edge: THREE.LineBasicMaterial;
+  ghost: THREE.MeshBasicMaterial;
+}
+
+/** The glowing container of a job and the marked place it is going to. */
+interface JobMark {
+  body: THREE.Mesh;
+  target: THREE.Group | null;
+}
+
+interface Crane {
+  frame: THREE.Object3D;
+  trolley: THREE.Object3D;
+  spreader: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  cables: THREE.Mesh;
+  /** Height of the rail that the cables hang from. */
+  top: number;
+}
+
+interface Vehicle {
+  group: THREE.Group;
+  material: THREE.MeshStandardMaterial;
+}
+
+interface ShipModel {
+  group: THREE.Group;
+  rim: LineMaterial;
+  label: HTMLDivElement;
+  status: ShipStatus | null;
+  aboard: Set<number>;
+  drawnAt: string;
+}
+
 export class TerminalScene {
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly composer: EffectComposer;
+  private readonly bloom: UnrealBloomPass;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(38, 1, 2, 3000);
+  private readonly camera = new THREE.PerspectiveCamera(30, 1, 5, 4000);
   private readonly controls: OrbitControls;
   private readonly observer: ResizeObserver;
   private readonly raycaster = new THREE.Raycaster();
   private readonly sun = new THREE.DirectionalLight('#ffffff', 1);
-  private readonly ambient = new THREE.HemisphereLight('#ffffff', '#9a9da3', 1);
+  private readonly sky = new THREE.HemisphereLight('#b9ccff', '#0a0f1c', 1);
   private readonly materials = {
-    water: new THREE.MeshStandardMaterial({ roughness: 1 }),
-    ground: new THREE.MeshStandardMaterial({ roughness: 1 }),
-    pad: new THREE.MeshStandardMaterial({ roughness: 1 }),
-    steel: new THREE.MeshStandardMaterial({ roughness: 0.7 }),
-    container: new THREE.MeshStandardMaterial({ roughness: 0.75 }),
-    free: new THREE.MeshBasicMaterial(),
-    marker: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.45, depthTest: false }),
-    outline: new THREE.LineBasicMaterial({ depthTest: false }),
+    // Without reflections, so the sea stays black from every side.
+    water: new THREE.MeshLambertMaterial(),
+    ground: new THREE.MeshStandardMaterial({ roughness: 0.85 }),
+    marking: new THREE.MeshBasicMaterial(),
+    steel: new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.2 }),
+    edge: new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55 }),
+    rim: new THREE.LineBasicMaterial(),
+    hull: new THREE.MeshStandardMaterial({ roughness: 0.6 }),
+    windows: new THREE.MeshBasicMaterial({ color: '#ffe2ad' }),
+    lamps: new THREE.MeshBasicMaterial({ color: '#e9f0ff' }),
+    cable: new THREE.MeshBasicMaterial(),
+    container: new THREE.MeshStandardMaterial({ roughness: 0.7 }),
+    free: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75 }),
+    selected: new THREE.LineBasicMaterial({ depthTest: false }),
+    selectedFill: new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.12,
+      depthTest: false,
+    }),
   };
+  private readonly glow: Record<JobGroup, GlowSet>;
+  private readonly unit = new THREE.BoxGeometry(1, 1, 1);
+  private readonly unitEdges = new THREE.EdgesGeometry(this.unit);
   private readonly labels: {
     mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
     text: string;
   }[] = [];
-  private readonly boxes: { mesh: THREE.InstancedMesh; containers: Container[] }[] = [];
+  private readonly boxes: Record<
+    'twenty' | 'forty',
+    { mesh: THREE.InstancedMesh; indexes: number[] }
+  >;
+  /** Place of every container in its instanced mesh. */
+  private readonly instances: number[] = [];
   private readonly plates: THREE.InstancedMesh;
+  private plateSlots: Slot[] = [];
   private readonly marker = new THREE.Group();
-  private palette: Palette = PALETTES.light;
-  private layers: Layers = { free: true, problems: false };
+  private readonly routes = new RouteLines();
+  private readonly marks = new Map<number, JobMark>();
+  private readonly ships: ShipModel[];
+  private readonly trucks: Vehicle[] = [];
+  private readonly truckJobs = new Map<number, number>();
+  private readonly shownTrucks = new Map<number, Vehicle>();
+  private readonly vehicles: Vehicle[];
+  private readonly quayCranes: Crane[];
+  private readonly blockCranes: Crane[];
+  private readonly labelLayer = document.createElement('div');
+
+  private palette: Palette = PALETTES.dark;
+  private theme: Theme = 'dark';
+  private layers: Layers = { free: false, problems: false };
+  private selection: Selection | null = null;
+  private speed = 0;
   private frame = 0;
+  private lastFrame = 0;
+  private lastTick = 0;
+  private yardDirty = true;
+  private animation = 0;
   private flight: { start: number; from: View; to: View } | null = null;
+  private following: THREE.Vector3 | null = null;
   private pointerStart: { x: number; y: number } | null = null;
+  private statusText: (status: ShipStatus) => string = (status) => status;
 
   constructor(
     private readonly host: HTMLElement,
-    private readonly snapshot: TerminalSnapshot,
-    private readonly onPick: (selection: Selection | null) => void,
+    private readonly playback: Playback,
+    private readonly events: SceneEvents,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.autoUpdate = false;
     host.append(this.renderer.domElement);
+    this.labelLayer.className = 'ship-labels';
+    host.append(this.labelLayer);
 
-    this.materials.container.map = containerTexture();
-    this.addLight();
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.35, 0.6);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+
+    this.materials.container.map = parts.containerTexture();
+    this.materials.container.emissiveMap = parts.containerLightTexture();
+    this.materials.water.normalMap = parts.waveTexture();
+    this.materials.water.normalMap.repeat.set(60, 50);
+    this.materials.water.normalScale.set(0.3, 0.3);
+    this.materials.ground.emissiveMap = parts.poolTexture();
+    this.glow = this.createGlow();
+
     this.addGround();
-    this.addCranes();
-    for (const size of ['twenty', 'forty'] as const) this.addContainers(size);
-    this.plates = this.addFreeSlots();
+    this.boxes = { twenty: this.createBoxes('twenty'), forty: this.createBoxes('forty') };
+    this.plates = this.createPlates();
     this.addMarker();
+    this.quayCranes = playback.demo.day.quayCranes.map(() => this.createQuayCrane());
+    this.blockCranes = playback.demo.day.blockCranes.map((_, i) => this.createBlockCrane(i));
+    this.vehicles = playback.demo.day.vehicles.map(() =>
+      this.createVehicle(parts.vehicleBody(), 7.05, 1),
+    );
+    for (let i = 0; i < TRUCK_POOL; i += 1) {
+      const truck = this.createVehicle(parts.truckBody(), 9.45, 1.2);
+      truck.group.visible = false;
+      this.trucks.push(truck);
+    }
+    playback.demo.day.moves.forEach((move, index) => {
+      if (move.from.type === 'truck') this.truckJobs.set(move.from.truck, index);
+      if (move.to.type === 'truck') this.truckJobs.set(move.to.truck, index);
+    });
+    this.ships = playback.demo.day.ships.map((ship) => this.createShip(ship.name));
+    this.scene.add(this.routes.group, this.sun, this.sun.target, this.sky);
+    this.placeSun();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
-    this.controls.minDistance = 15;
-    this.controls.maxDistance = 900;
-    this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.controls.zoomToCursor = true;
+    this.controls.minDistance = 40;
+    this.controls.maxDistance = 1300;
+    this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.addEventListener('change', this.requestRender);
-    this.controls.addEventListener('start', this.cancelFlight);
+    this.controls.addEventListener('start', this.stopFlight);
 
     const canvas = this.renderer.domElement;
     canvas.addEventListener('pointerdown', this.handlePointerDown);
@@ -139,51 +224,96 @@ export class TerminalScene {
     this.observer.observe(host);
     this.resize();
     this.applyView(this.viewFor({ type: 'overview' }));
+    this.reload();
   }
 
+  // --- Settings from the interface ------------------------------------------------------------
+
   setTheme(theme: Theme): void {
+    this.theme = theme;
     this.palette = PALETTES[theme];
     const { palette, materials } = this;
-    this.scene.background = new THREE.Color(palette.sky);
-    this.scene.fog = new THREE.Fog(palette.sky, 700, 1800);
+    this.scene.background = new THREE.Color(palette.background);
+    this.scene.fog = new THREE.Fog(palette.background, 620, 1250);
     materials.water.color.set(palette.water);
     materials.ground.color.set(palette.ground);
-    materials.pad.color.set(palette.pad);
+    materials.ground.emissive.set(theme === 'dark' ? palette.pool : '#000000');
+    materials.marking.color.set(palette.marking);
     materials.steel.color.set(palette.steel);
-    materials.marker.color.set(palette.selected);
-    materials.outline.color.set(palette.selected);
-    this.ambient.intensity = palette.ambient;
+    materials.edge.color.set(palette.edge);
+    materials.rim.color.set(palette.rim);
+    materials.hull.color.set(palette.hull);
+    materials.cable.color.set(palette.edge);
+    materials.container.emissive.set('#ffffff');
+    materials.container.emissiveIntensity = palette.containerLight;
+    materials.selected.color.copy(glowing(palette.selected, palette, 0.7));
+    materials.selectedFill.color.set(palette.selected);
+    for (const group of JOB_GROUPS) {
+      const color = palette.jobs[group];
+      this.glow[group].body.color.copy(glowing(color, palette, 0.9));
+      this.glow[group].edge.color.copy(glowing(color, palette));
+      this.glow[group].ghost.color.copy(glowing(color, palette, 0.5));
+    }
+    this.sky.intensity = palette.sky;
     this.sun.intensity = palette.sun;
+    this.sun.color.set(theme === 'dark' ? '#86a8ff' : '#ffffff');
+    this.sun.castShadow = theme === 'light';
+    this.routes.setPalette(palette);
     for (const { mesh, text } of this.labels) {
       mesh.material.map?.dispose();
-      mesh.material.map = labelTexture(text, palette.label);
+      mesh.material.map = parts.labelTexture(text, palette.label);
       mesh.material.needsUpdate = true;
     }
-    this.colorFreeSlots();
-    this.colorContainers();
+    this.colorBoxes();
+    this.colorPlates();
+    this.updateMoving();
+    this.requestRender();
   }
 
   setLayers(layers: Layers): void {
     this.layers = layers;
     this.plates.visible = layers.free;
-    this.colorContainers();
+    this.colorBoxes();
+    this.fillPlates();
+    this.requestRender();
   }
 
   setSelection(selection: Selection | null): void {
-    const target = selection && this.locate(selection);
-    this.marker.visible = target !== null;
-    if (target) {
-      const { slot, bays } = target;
-      const point = slotPoint(this.snapshot.layout, slot, bays);
-      const length = bays === 2 ? CONTAINER.forty : CONTAINER.twenty;
-      this.marker.position.set(point.x, point.y + CONTAINER.height / 2, point.z);
-      this.marker.scale.set(CONTAINER.width + 0.1, CONTAINER.height + 0.1, length + 0.1);
-    }
+    this.selection = selection;
+    this.following = null;
+    this.updateMarker();
+    this.requestRender();
+  }
+
+  /** Simulated seconds per real second. Zero pauses. */
+  setSpeed(speed: number): void {
+    this.speed = speed;
+    this.lastFrame = 0;
+    this.requestRender();
+  }
+
+  setStatusText(text: (status: ShipStatus) => string): void {
+    this.statusText = text;
+    for (const ship of this.ships) this.writeLabel(ship);
+  }
+
+  /** Jumps forward by some simulated seconds. Used by the interface tests. */
+  skip(seconds: number): void {
+    this.step(seconds);
+    this.tick();
+    this.requestRender();
+  }
+
+  restart(): void {
+    this.playback.restart();
+    this.reload();
     this.requestRender();
   }
 
   focusOn(focus: Focus): void {
     const to = this.viewFor(focus);
+    this.following = null;
+    if (focus.type === 'selection') this.following = this.selectionPoint();
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       this.applyView(to);
       return;
@@ -195,51 +325,81 @@ export class TerminalScene {
 
   /** Position of a selection on the canvas in CSS pixels. Used by the interface tests. */
   screenPosition(selection: Selection): { x: number; y: number } | null {
-    const target = this.locate(selection);
-    if (!target) return null;
-    const point = slotPoint(this.snapshot.layout, target.slot, target.bays);
-    const height = selection.type === 'free' ? PLATE : CONTAINER.height;
-    this.camera.updateMatrixWorld();
-    const projected = new THREE.Vector3(point.x, point.y + height, point.z).project(this.camera);
-    return {
-      x: ((projected.x + 1) / 2) * this.host.clientWidth,
-      y: ((1 - projected.y) / 2) * this.host.clientHeight,
-    };
+    const point = this.pointOf(selection);
+    if (!point) return null;
+    const height = selection.type === 'free' ? PLATE : BOX.height;
+    return this.project(new THREE.Vector3(point.x, point.y + height, point.z));
   }
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.observer.disconnect();
     this.controls.dispose();
+    this.routes.dispose();
     this.scene.traverse((object) => {
-      if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments) {
-        object.geometry.dispose();
+      if (
+        object instanceof THREE.Mesh ||
+        object instanceof THREE.LineSegments ||
+        object instanceof THREE.LineLoop
+      ) {
+        (object.geometry as THREE.BufferGeometry).dispose();
       }
       if (object instanceof THREE.InstancedMesh) object.dispose();
     });
+    this.unit.dispose();
+    this.unitEdges.dispose();
     for (const { mesh } of this.labels) {
       mesh.material.map?.dispose();
       mesh.material.dispose();
     }
-    this.materials.container.map?.dispose();
+    const { container, water, ground } = this.materials;
+    for (const map of [container.map, container.emissiveMap, water.normalMap, ground.emissiveMap]) {
+      map?.dispose();
+    }
     for (const material of Object.values(this.materials)) material.dispose();
+    for (const set of Object.values(this.glow)) {
+      for (const material of Object.values(set)) (material as THREE.Material).dispose();
+    }
+    for (const { material } of [...this.trucks, ...this.vehicles]) material.dispose();
+    for (const { spreader } of [...this.quayCranes, ...this.blockCranes])
+      spreader.material.dispose();
+    for (const { rim } of this.ships) rim.dispose();
     this.sun.dispose();
+    this.composer.dispose();
+    this.bloom.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
+    this.labelLayer.remove();
   }
 
-  // --- Building the scene -------------------------------------------------------------------
+  // --- Building the scene ---------------------------------------------------------------------
 
-  private addLight(): void {
-    const { width, depth } = yardSize(this.snapshot.layout);
-    const center = YARD_START + depth / 2;
-    this.sun.position.set(width * 0.5, 230, center - depth * 0.55);
+  private get geometry() {
+    return this.playback.demo.start.geometry;
+  }
+
+  private get layout() {
+    return this.playback.demo.start.layout;
+  }
+
+  private createGlow(): Record<JobGroup, GlowSet> {
+    const create = (): GlowSet => ({
+      body: new THREE.MeshBasicMaterial({ map: this.materials.container.map }),
+      edge: new THREE.LineBasicMaterial({ depthTest: false, transparent: true }),
+      ghost: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.22, depthWrite: false }),
+    });
+    return { import: create(), export: create(), truck: create(), rehandle: create() };
+  }
+
+  private placeSun(): void {
+    const { width, road } = this.geometry;
+    const center = road / 2;
+    this.sun.position.set(width * 0.5, 260, center - 190);
     this.sun.target.position.set(0, 0, center);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.12;
-    const reach = Math.max(width, depth) * 0.72;
+    this.sun.shadow.normalBias = 0.2;
+    const reach = 260;
     Object.assign(this.sun.shadow.camera, {
       left: -reach,
       right: reach,
@@ -248,202 +408,570 @@ export class TerminalScene {
       near: 10,
       far: 900,
     });
-    this.scene.add(this.sun, this.sun.target, this.ambient);
   }
 
-  private addGround(): void {
-    const { layout } = this.snapshot;
-    const { depth } = yardSize(layout);
-    const { water, ground, pad } = this.materials;
-    this.addBox(water, [4000, 1, 2000], [0, -6, -1000]);
-    this.addBox(ground, [4000, 8, 2000], [0, -4, 1000]);
-    layout.blocks.forEach((block, index) => {
-      const x = blockCenterX(layout, index);
-      const width = blockWidth(layout, index);
-      const length = block.bays * PITCH.bay;
-      this.addBox(pad, [width + 1.5, 0.1, length + 1.5], [x, 0.02, YARD_START + length / 2]);
-
-      for (const z of [YARD_START - 12, YARD_START + depth + 12]) {
-        const mesh = new THREE.Mesh(
-          new THREE.PlaneGeometry(16, 16),
-          new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }),
-        );
-        mesh.rotation.set(-Math.PI / 2, 0, Math.PI);
-        mesh.position.set(x, 0.15, z);
-        this.labels.push({ mesh, text: block.name });
-        this.scene.add(mesh);
-      }
-    });
-  }
-
-  private addCranes(): void {
-    const { layout } = this.snapshot;
-    const { width } = yardSize(layout);
-    const { steel } = this.materials;
-    for (let i = 0; i < layout.quayCranes; i += 1) {
-      const x = ((i + 0.5) / layout.quayCranes - 0.5) * width;
-      for (const side of [-9, 9]) {
-        for (const z of [4, 30]) this.addBox(steel, [1.4, 42, 1.4], [x + side, 21, z]);
-        this.addBox(steel, [1.4, 1.6, 27], [x + side, 14, 17]);
-      }
-      for (const z of [4, 30]) this.addBox(steel, [19, 1.8, 1.4], [x, 40, z]);
-      // Boom over the water, tower and stays.
-      for (const side of [-2.6, 2.6]) this.addBox(steel, [1, 2, 100], [x + side, 42, -12]);
-      this.addBox(steel, [6, 22, 1.2], [x, 53, 4]);
-      this.addBox(steel, [9, 5, 11], [x, 45.5, 27]);
-      this.addBeam([x, 63, 4], [x, 43, -55]);
-      this.addBeam([x, 63, 4], [x, 43, 34]);
-    }
-    layout.blocks.forEach((block, index) => {
-      const x = blockCenterX(layout, index);
-      const half = blockWidth(layout, index) / 2 + 2.4;
-      const top = (block.tiers + 1) * PITCH.tier + 2.5;
-      const length = block.bays * PITCH.bay;
-      const z = YARD_START + length * (0.2 + 0.6 * ((index * 0.37) % 1));
-      for (const side of [-half, half]) {
-        this.addBox(steel, [0.35, 0.3, length + 24], [x + side, 0.1, YARD_START + length / 2]);
-        for (const offset of [-4, 4])
-          this.addBox(steel, [0.8, top, 0.8], [x + side, top / 2, z + offset]);
-        this.addBox(steel, [0.9, 1, 10], [x + side, 0.9, z]);
-      }
-      for (const offset of [-4, 4])
-        this.addBox(steel, [half * 2 + 2, 1.5, 0.9], [x, top, z + offset]);
-      this.addBox(steel, [4, 1.6, 9], [x + half * 0.3, top + 1.5, z]);
-    });
-  }
-
-  private addBox(
+  private addMesh(
+    parent: THREE.Object3D,
+    geometry: THREE.BufferGeometry,
     material: THREE.Material,
-    size: [number, number, number],
-    position: [number, number, number],
+    shadow = true,
   ): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
-    mesh.position.set(...position);
-    mesh.castShadow = material === this.materials.steel;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = shadow;
     mesh.receiveShadow = true;
-    this.scene.add(mesh);
+    parent.add(mesh);
     return mesh;
   }
 
-  private addBeam(from: [number, number, number], to: [number, number, number]): void {
-    const start = new THREE.Vector3(...from);
-    const end = new THREE.Vector3(...to);
-    const mesh = this.addBox(this.materials.steel, [0.5, 0.5, start.distanceTo(end)], from);
-    mesh.position.copy(start).add(end).multiplyScalar(0.5);
-    mesh.lookAt(end);
+  private addGround(): void {
+    const { width, road, yardStart, yardEnd, blockCenters, waterside, landside } = this.geometry;
+    const { water, ground, marking, rim } = this.materials;
+    const half = width / 2 + 34;
+    const depth = road + 20;
+
+    const sea = this.addMesh(this.scene, new THREE.PlaneGeometry(6000, 5000), water, false);
+    sea.rotation.x = -Math.PI / 2;
+    sea.position.set(0, WATER_LEVEL, 0);
+
+    // The upper side carries the light pool, so it is a separate plane.
+    this.addMesh(
+      this.scene,
+      parts.box([half * 2, 10, depth], [0, -5.05, depth / 2]),
+      this.materials.hull,
+    );
+    const floor = this.addMesh(this.scene, new THREE.PlaneGeometry(half * 2, depth), ground, false);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, 0, depth / 2);
+    const outline = new THREE.BufferGeometry().setFromPoints(
+      [
+        [-half, 0],
+        [half, 0],
+        [half, depth],
+        [-half, depth],
+      ].map(([x = 0, z = 0]) => new THREE.Vector3(x, 0.1, z)),
+    );
+    this.scene.add(new THREE.LineLoop(outline, rim));
+
+    // Road outside the terminal.
+    this.addMesh(
+      this.scene,
+      parts.merge(
+        [-1, 1].map((side) => parts.box([260, 1, 18], [side * (half + 130), -0.52, road + 3.5])),
+      ),
+      this.materials.hull,
+      false,
+    );
+
+    const lines: THREE.BufferGeometry[] = [];
+    const line = (length: number, z: number) =>
+      lines.push(parts.box([length, 0.04, 0.3], [0, 0.03, z]));
+    for (const z of [5, 29]) line(width + 30, z);
+    for (const z of [32.5, 37.5, 42.5]) line(width + 30, z);
+    for (const z of [road - 3.5, road + 3.5, road + 10.5]) line(half * 2, z);
+    blockCenters.forEach((x, index) => {
+      const blockWidth = (this.layout.blocks[index]?.rows ?? 0) * this.geometry.row;
+      const length = yardEnd - yardStart;
+      for (const side of [-1, 1]) {
+        const railX = x + side * (blockWidth / 2 + 2.4);
+        const railLength = landside - waterside + 26;
+        lines.push(parts.box([0.3, 0.06, railLength], [railX, 0.04, (landside + waterside) / 2]));
+        lines.push(
+          parts.box(
+            [0.15, 0.04, length + 1],
+            [x + side * (blockWidth / 2 + 0.5), 0.03, (yardStart + yardEnd) / 2],
+          ),
+        );
+      }
+      for (const end of [waterside, landside]) {
+        for (const lane of [-10.5, -3.5, 3.5, 10.5]) {
+          lines.push(parts.box([0.2, 0.04, 16], [x + lane, 0.03, end]));
+        }
+      }
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(9, 9),
+        new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }),
+      );
+      mesh.rotation.set(-Math.PI / 2, 0, Math.PI);
+      mesh.position.set(x - blockWidth / 2 - 6.4, 0.12, waterside - 2);
+      this.labels.push({ mesh, text: this.layout.blocks[index]?.name ?? '' });
+      this.scene.add(mesh);
+    });
+    this.addMesh(this.scene, parts.merge(lines), marking, false);
   }
 
-  private addContainers(size: Container['size']): void {
-    const containers = this.snapshot.containers.filter((container) => container.size === size);
-    const geometry = new THREE.BoxGeometry(CONTAINER.width, CONTAINER.height, CONTAINER[size]);
-    const mesh = new THREE.InstancedMesh(geometry, this.materials.container, containers.length);
-    const matrix = new THREE.Matrix4();
-    containers.forEach((container, index) => {
-      const point = slotPoint(this.snapshot.layout, container.slot, baysOf(container));
-      matrix.setPosition(point.x, point.y + CONTAINER.height / 2 + 0.08, point.z);
-      mesh.setMatrixAt(index, matrix);
+  private createBoxes(size: 'twenty' | 'forty') {
+    const indexes = this.playback.containers.flatMap((info, index) =>
+      info.size === size ? [index] : [],
+    );
+    indexes.forEach((container, instance) => {
+      this.instances[container] = instance;
     });
+    const geometry = new THREE.BoxGeometry(BOX.width, BOX.height, BOX[size]);
+    const mesh = new THREE.InstancedMesh(geometry, this.materials.container, indexes.length);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    this.boxes.push({ mesh, containers });
+    mesh.frustumCulled = false;
     this.scene.add(mesh);
+    return { mesh, indexes };
   }
 
-  private addFreeSlots(): THREE.InstancedMesh {
-    const { layout, freeSlots } = this.snapshot;
-    const geometry = new THREE.BoxGeometry(CONTAINER.width * 0.72, PLATE, CONTAINER.twenty * 0.86);
-    const mesh = new THREE.InstancedMesh(geometry, this.materials.free, freeSlots.length);
-    const matrix = new THREE.Matrix4();
-    freeSlots.forEach((slot, index) => {
-      const point = slotPoint(layout, slot, 1);
-      matrix.setPosition(point.x, point.y + PLATE / 2 + 0.1, point.z);
-      mesh.setMatrixAt(index, matrix);
-    });
+  private createPlates(): THREE.InstancedMesh {
+    const stacks = this.layout.blocks.reduce((sum, block) => sum + block.bays * block.rows, 0);
+    const geometry = new THREE.BoxGeometry(BOX.width * 0.72, PLATE, BOX.twenty * 0.86);
+    const mesh = new THREE.InstancedMesh(geometry, this.materials.free, stacks);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
     this.scene.add(mesh);
     return mesh;
   }
 
   private addMarker(): void {
-    const box = new THREE.BoxGeometry(1, 1, 1);
-    const fill = new THREE.Mesh(box, this.materials.marker);
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box), this.materials.outline);
-    fill.renderOrder = 1;
-    edges.renderOrder = 2;
+    const fill = new THREE.Mesh(this.unit, this.materials.selectedFill);
+    const edges = new THREE.LineSegments(this.unitEdges, this.materials.selected);
+    fill.renderOrder = 4;
+    edges.renderOrder = 5;
     this.marker.add(fill, edges);
     this.marker.visible = false;
     this.scene.add(this.marker);
   }
 
+  private addFrame(parent: THREE.Object3D, geometry: THREE.BufferGeometry): void {
+    this.addMesh(parent, geometry, this.materials.steel);
+    parent.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), this.materials.edge));
+  }
+
+  private createCrane(
+    frameGeometry: THREE.BufferGeometry,
+    trolley: THREE.BufferGeometry,
+    top: number,
+  ): Crane {
+    const frame = new THREE.Group();
+    this.addFrame(frame, frameGeometry);
+    const trolleyGroup = new THREE.Group();
+    this.addFrame(trolleyGroup, trolley);
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.5 });
+    const spreader = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.5, 11.6), material);
+    const cable = [-1, 1].flatMap((x) =>
+      [-2.5, 2.5].map((z) => parts.box([0.12, 1, 0.12], [x, 0.5, z])),
+    );
+    const cables = new THREE.Mesh(parts.merge(cable), this.materials.cable);
+    this.scene.add(frame, trolleyGroup, spreader, cables);
+    return { frame, trolley: trolleyGroup, spreader, cables, top };
+  }
+
+  private createQuayCrane(): Crane {
+    return this.createCrane(parts.quayCraneFrame(), parts.box([6, 1.6, 5], [0, 39.4, 0]), 38.6);
+  }
+
+  private createBlockCrane(index: number): Crane {
+    const block = this.layout.blocks[index];
+    const span = (block?.rows ?? 0) * this.geometry.row + 4.8;
+    const top = ((block?.tiers ?? 0) + 1) * this.geometry.tier + 4;
+    return this.createCrane(
+      parts.blockCraneFrame(span, top),
+      parts.box([3.4, 1.3, 9.4], [0, top + 1, 0]),
+      top,
+    );
+  }
+
+  private createVehicle(body: THREE.BufferGeometry, lampZ: number, lampY: number): Vehicle {
+    const group = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+    this.addMesh(group, body, material);
+    this.addMesh(group, parts.lamps(lampZ, lampY), this.materials.lamps, false);
+    this.scene.add(group);
+    return { group, material };
+  }
+
+  private createShip(name: string): ShipModel {
+    const group = new THREE.Group();
+    const hull = this.addMesh(group, parts.shipHull(), this.materials.hull);
+    hull.position.y = this.geometry.deck - 0.1;
+    const upper = new THREE.Group();
+    upper.position.y = this.geometry.deck;
+    this.addFrame(upper, parts.shipBridge());
+    this.addMesh(upper, parts.shipWindows(), this.materials.windows, false);
+    const rim = new LineMaterial({ linewidth: 2 });
+    const outline = parts.shipRim();
+    const position = outline.getAttribute('position');
+    const points = Array.from(position.array);
+    points.push(...points.slice(0, 3));
+    outline.dispose();
+    upper.add(new Line2(new LineGeometry().setPositions(points), rim));
+    group.add(upper);
+    group.visible = false;
+    this.scene.add(group);
+
+    const label = document.createElement('div');
+    label.className = 'ship-label';
+    const title = document.createElement('strong');
+    title.textContent = name;
+    label.append(title, document.createElement('span'));
+    label.hidden = true;
+    this.labelLayer.append(label);
+    return { group, rim, label, status: null, aboard: new Set(), drawnAt: '' };
+  }
+
+  private writeLabel(ship: ShipModel): void {
+    const text = ship.label.querySelector('span');
+    if (text && ship.status) text.textContent = this.statusText(ship.status);
+  }
+
+  // --- Moving the scene -----------------------------------------------------------------------
+
+  /** Draws everything new for the current time. */
+  private reload(): void {
+    for (const move of [...this.marks.keys()]) this.removeMark(move);
+    this.routes.update([], 0, 0);
+    for (const ship of this.ships) {
+      ship.aboard.clear();
+      ship.drawnAt = '';
+    }
+    this.playback.containers.forEach((_, index) => {
+      this.noteAboard(index);
+      this.placeBox(index);
+    });
+    this.colorBoxes();
+    this.step(0);
+    this.tick();
+  }
+
+  private noteAboard(container: number): void {
+    const place = this.playback.place(container);
+    for (const [index, ship] of this.ships.entries()) {
+      if (
+        place.type === 'ship' &&
+        place.ship === index &&
+        this.playback.moveOf(container) === null
+      ) {
+        ship.aboard.add(container);
+      } else {
+        ship.aboard.delete(container);
+      }
+    }
+  }
+
+  private step(seconds: number): void {
+    for (const container of this.playback.advance(seconds)) {
+      this.noteAboard(container);
+      this.placeBox(container);
+      this.yardDirty = true;
+    }
+    this.updateMoving();
+  }
+
+  /** Resting containers. Moving ones are drawn as glowing marks instead. */
+  private placeBox(container: number): void {
+    const info = this.playback.containers[container];
+    const instance = this.instances[container];
+    if (!info || instance === undefined) return;
+    const { mesh } = this.boxes[info.size];
+    const pose = this.playback.moveOf(container) === null ? this.playback.pose(container) : null;
+    const matrix = new THREE.Matrix4();
+    if (pose) {
+      matrix
+        .makeRotationY(pose.heading)
+        .setPosition(pose.x, pose.y + BOX.height / 2 + 0.08, pose.z);
+    } else {
+      matrix.makeScale(0, 0, 0);
+    }
+    mesh.setMatrixAt(instance, matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+    // Needed for picking, which first checks this sphere.
+    mesh.boundingSphere = null;
+  }
+
+  private updateMoving(): void {
+    this.updateShips();
+    this.updateMarks();
+    this.updateTrucks();
+    this.updateMachines();
+    this.updateMarker();
+  }
+
+  private updateShips(): void {
+    this.ships.forEach((ship, index) => {
+      const pose = this.playback.shipPose(index);
+      const status = this.playback.shipStatus(index);
+      ship.group.visible = pose !== null;
+      if (status !== ship.status) {
+        ship.status = status;
+        this.writeLabel(ship);
+      }
+      if (pose) this.applyPose(ship.group, pose);
+      const drawnAt = pose ? `${pose.x} ${pose.z}` : 'away';
+      if (drawnAt !== ship.drawnAt) {
+        ship.drawnAt = drawnAt;
+        for (const container of ship.aboard) this.placeBox(container);
+      }
+      const job = this.playback.active.findLast((move) => {
+        const { from, to } = this.playback.move(move);
+        return (
+          (from.type === 'ship' && from.ship === index) || (to.type === 'ship' && to.ship === index)
+        );
+      });
+      const { palette } = this;
+      if (job === undefined) ship.rim.color.copy(glowing(palette.rim, palette, 0.6));
+      else
+        ship.rim.color.copy(glowing(palette.jobs[jobGroup(this.playback.move(job).kind)], palette));
+    });
+  }
+
+  private applyPose(object: THREE.Object3D, pose: Pose): void {
+    object.position.set(pose.x, pose.y, pose.z);
+    object.rotation.y = pose.heading;
+  }
+
+  private updateMarks(): void {
+    const { playback } = this;
+    for (const move of this.marks.keys()) {
+      if (!playback.active.includes(move)) this.removeMark(move);
+    }
+    for (const index of playback.active) {
+      const move = playback.move(index);
+      const mark = this.marks.get(index) ?? this.addMark(index);
+      const pose = sample(move.keys, playback.time);
+      mark.body.position.set(pose.x, pose.y + BOX.height / 2 + 0.08, pose.z);
+      mark.body.rotation.y = pose.heading;
+    }
+    this.routes.update(playback.active, playback.time, this.animation);
+  }
+
+  private addMark(index: number): JobMark {
+    const move = this.playback.move(index);
+    const info = this.playback.containers[move.container];
+    const group = jobGroup(move.kind);
+    const length = BOX[info?.size ?? 'twenty'];
+    const set = this.glow[group];
+    const body = new THREE.Mesh(this.unit, set.body);
+    body.scale.set(BOX.width, BOX.height, length);
+    body.userData.container = move.container;
+    this.scene.add(body);
+
+    let target: THREE.Group | null = null;
+    if (move.to.type !== 'truck') {
+      const last = move.keys[move.keys.length - 1];
+      target = new THREE.Group();
+      const edges = new THREE.LineSegments(this.unitEdges, set.edge);
+      edges.renderOrder = 3;
+      target.add(new THREE.Mesh(this.unit, set.ghost), edges);
+      target.scale.set(BOX.width + 0.1, BOX.height + 0.1, length + 0.1);
+      if (last) {
+        target.position.set(last[1], last[2] + BOX.height / 2 + 0.08, last[3]);
+        target.rotation.y = last[4];
+      }
+      this.scene.add(target);
+    }
+    this.routes.add(index, group, move.keys);
+    const mark = { body, target };
+    this.marks.set(index, mark);
+    return mark;
+  }
+
+  private removeMark(move: number): void {
+    const mark = this.marks.get(move);
+    if (!mark) return;
+    this.scene.remove(mark.body);
+    if (mark.target) this.scene.remove(mark.target);
+    this.marks.delete(move);
+  }
+
+  private setGlow(
+    material: THREE.MeshStandardMaterial,
+    group: JobGroup | null,
+    base: string,
+  ): void {
+    const { palette } = this;
+    material.color.set(group ? palette.jobs[group] : base);
+    if (group) material.emissive.copy(glowing(palette.jobs[group], palette, 0.45));
+    else material.emissive.set('#000000');
+    material.emissiveIntensity = group ? (this.theme === 'dark' ? 0.9 : 0.3) : 0;
+  }
+
+  private updateTrucks(): void {
+    const { playback } = this;
+    const visible = new Map<number, Pose>();
+    playback.demo.day.trucks.forEach((_, index) => {
+      const pose = playback.truckPose(index);
+      if (pose) visible.set(index, pose);
+    });
+    for (const [index, truck] of this.shownTrucks) {
+      if (visible.has(index)) continue;
+      truck.group.visible = false;
+      this.trucks.push(truck);
+      this.shownTrucks.delete(index);
+    }
+    for (const [index, pose] of visible) {
+      const truck = this.shownTrucks.get(index) ?? this.trucks.pop();
+      if (!truck) continue;
+      this.shownTrucks.set(index, truck);
+      truck.group.visible = true;
+      this.applyPose(truck.group, pose);
+      const job = this.truckJobs.get(index);
+      const active = job !== undefined && playback.active.includes(job);
+      truck.group.userData.container = active ? playback.move(job).container : undefined;
+      this.setGlow(truck.material, active ? 'truck' : null, this.palette.vehicle);
+    }
+  }
+
+  /** Cranes and transport vehicles glow in the colour of the job they work on. */
+  private updateMachines(): void {
+    const { day } = this.playback.demo;
+    const { time } = this.playback;
+    const loads = this.playback.active.map((index) => {
+      const move = this.playback.move(index);
+      return { group: jobGroup(move.kind), pose: sample(move.keys, time) };
+    });
+    const loadAt = (pose: Pose, height: number) =>
+      loads.find(
+        ({ pose: load }) =>
+          Math.abs(load.x - pose.x) < 1 &&
+          Math.abs(load.z - pose.z) < 1 &&
+          Math.abs(load.y - height) < 0.6,
+      )?.group ?? null;
+
+    this.vehicles.forEach((vehicle, index) => {
+      const pose = sample(day.vehicles[index] ?? [], time);
+      this.applyPose(vehicle.group, pose);
+      this.setGlow(vehicle.material, loadAt(pose, 1.4), this.palette.vehicle);
+    });
+    const moveCrane = (crane: Crane, pose: Pose, alongQuay: boolean, center: number) => {
+      crane.frame.position.set(alongQuay ? pose.x : center, 0, alongQuay ? 0 : pose.z);
+      crane.trolley.position.set(pose.x, 0, pose.z);
+      const height = pose.y + BOX.height + 0.35;
+      crane.spreader.position.set(pose.x, height, pose.z);
+      crane.spreader.rotation.y = alongQuay ? Math.PI / 2 : 0;
+      crane.cables.position.set(pose.x, height, pose.z);
+      crane.cables.scale.y = Math.max(0.1, crane.top - height);
+      this.setGlow(crane.spreader.material, loadAt(pose, pose.y), this.palette.steel);
+    };
+    this.quayCranes.forEach((crane, i) =>
+      moveCrane(crane, sample(day.quayCranes[i] ?? [], time), true, 0),
+    );
+    this.blockCranes.forEach((crane, i) =>
+      moveCrane(
+        crane,
+        sample(day.blockCranes[i] ?? [], time),
+        false,
+        this.geometry.blockCenters[i] ?? 0,
+      ),
+    );
+  }
+
+  private updateMarker(): void {
+    const { selection, playback } = this;
+    const pose = selection && this.pointOf(selection);
+    this.marker.visible = Boolean(pose);
+    if (!selection || !pose) return;
+    const info = selection.type === 'container' ? playback.containers[selection.index] : undefined;
+    this.marker.position.set(pose.x, pose.y + BOX.height / 2 + 0.08, pose.z);
+    this.marker.rotation.y = pose.heading;
+    this.marker.scale.set(BOX.width + 0.25, BOX.height + 0.25, BOX[info?.size ?? 'twenty'] + 0.25);
+  }
+
+  /** Updates that do not have to happen in every frame. */
+  private tick(): void {
+    if (this.yardDirty) {
+      this.yardDirty = false;
+      if (this.layers.problems) this.colorBoxes();
+      this.fillPlates();
+    }
+    this.events.onTick(this.playback.summary());
+  }
+
+  private colorBoxes(): void {
+    const greys = this.palette.containers.map((value) => new THREE.Color(value));
+    const problem = glowing(this.palette.problem, this.palette, 0.6);
+    for (const { mesh, indexes } of Object.values(this.boxes)) {
+      indexes.forEach((container, instance) => {
+        const marked = this.layers.problems && this.playback.isUrgent(container);
+        const grey = greys[(container * 7) % greys.length] ?? problem;
+        mesh.setColorAt(instance, marked ? problem : grey);
+      });
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  private fillPlates(): void {
+    if (!this.layers.free) return;
+    this.plateSlots = this.playback.yard().freeSlots;
+    this.plates.count = this.plateSlots.length;
+    const matrix = new THREE.Matrix4();
+    this.plateSlots.forEach((slot, index) => {
+      const point = slotPoint(this.playback.demo.start, slot, 1);
+      this.plates.setMatrixAt(
+        index,
+        matrix.makeTranslation(point.x, point.y + PLATE / 2 + 0.1, point.z),
+      );
+    });
+    this.plates.instanceMatrix.needsUpdate = true;
+    this.plates.boundingSphere = null;
+    this.colorPlates();
+  }
+
   /** The more tiers are still free in a stack, the stronger the colour. */
-  private colorFreeSlots(): void {
-    const { layout, freeSlots } = this.snapshot;
-    const shades = this.palette.free.map((value) => new THREE.Color(value));
-    freeSlots.forEach((slot, index) => {
-      const tiers = layout.blocks[slot.block]?.tiers ?? 1;
-      const share = (tiers - slot.tier) / tiers;
-      const shade = shades[Math.ceil(share * shades.length) - 1];
-      if (shade) this.plates.setColorAt(index, shade);
+  private colorPlates(): void {
+    const full = new THREE.Color(this.palette.free);
+    const pale = full.clone().lerp(new THREE.Color(this.palette.containers[1]), 0.8);
+    this.plateSlots.forEach((slot, index) => {
+      const tiers = this.layout.blocks[slot.block]?.tiers ?? 1;
+      this.plates.setColorAt(
+        index,
+        pale.clone().lerp(full, (tiers - slot.tier - 1) / (tiers - 1 || 1)),
+      );
     });
     if (this.plates.instanceColor) this.plates.instanceColor.needsUpdate = true;
   }
 
-  private colorContainers(): void {
-    const { palette } = this;
-    const greys = palette.containers.map((value) => new THREE.Color(value));
-    const problem = new THREE.Color(palette.problem);
-    for (const { mesh, containers } of this.boxes) {
-      containers.forEach((container, index) => {
-        const grey = greys[Number(container.id.slice(4, 10)) % greys.length] ?? problem;
-        const marked = this.layers.problems && isUrgent(container);
-        mesh.setColorAt(index, marked ? problem : grey);
-      });
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
-    this.renderer.shadowMap.needsUpdate = true;
-    this.requestRender();
+  // --- View -----------------------------------------------------------------------------------
+
+  private pointOf(selection: Selection): Pose | null {
+    if (selection.type === 'container') return this.playback.pose(selection.index);
+    return { ...slotPoint(this.playback.demo.start, selection.slot, 1), heading: 0 };
   }
 
-  // --- View ---------------------------------------------------------------------------------
-
-  private locate(selection: Selection): { slot: Slot; bays: number } | null {
-    if (selection.type === 'free') return { slot: selection.slot, bays: 1 };
-    const container = this.snapshot.containers.find((item) => item.id === selection.id);
-    return container ? { slot: container.slot, bays: baysOf(container) } : null;
+  private selectionPoint(): THREE.Vector3 | null {
+    const pose = this.selection && this.pointOf(this.selection);
+    return pose && new THREE.Vector3(pose.x, pose.y, pose.z);
   }
 
   private viewFor(focus: Focus): View {
-    const { layout } = this.snapshot;
-    const { width, depth } = yardSize(layout);
-    const center = new THREE.Vector3(0, 0, YARD_START + depth / 2);
+    const { road, blockCenters, yardStart, yardEnd, landside } = this.geometry;
     // Step back far enough for narrow windows.
-    const fit = Math.max(1, 1.55 / this.camera.aspect);
-    const from = (target: THREE.Vector3, x: number, y: number, z: number): View => ({
-      target,
-      position: target.clone().add(new THREE.Vector3(x, y, z)),
-    });
+    const fit = Math.max(1, 1.6 / this.camera.aspect);
+    const from = (target: Point3, x: number, y: number, z: number): View => {
+      const point = new THREE.Vector3(...target);
+      return {
+        target: point,
+        position: point.clone().add(new THREE.Vector3(x, y, z).multiplyScalar(fit)),
+      };
+    };
     switch (focus.type) {
       case 'overview':
-        return from(center.setZ(center.z - 30), width * 0.5 * fit, 260 * fit, -depth * 1.2 * fit);
-      case 'top':
-        return from(center, 0, 430 * fit, -1);
+        return from([-6, 0, 92], -300, 400, -500);
       case 'quay':
-        return from(center.setZ(YARD_START + 30), 0, 75 * fit, -210 * fit);
+        return from([-20, 0, 8], -130, 105, -210);
+      case 'yard':
+        return from([0, 0, (yardStart + yardEnd) / 2], -170, 150, -190);
+      case 'gate':
+        return from([0, 0, landside], -120, 100, 190);
+      case 'top':
+        return from([0, 0, road / 2 - 20], 0, 720, -1);
       case 'block': {
-        const block = layout.blocks[focus.block];
-        const length = (block?.bays ?? 0) * PITCH.bay;
-        const target = new THREE.Vector3(
-          blockCenterX(layout, focus.block),
-          0,
-          YARD_START + length / 2,
-        );
-        return from(target, 70 * fit, 105 * fit, -length * 0.62 * fit);
+        const x = blockCenters[focus.block] ?? 0;
+        return from([x, 0, (yardStart + yardEnd) / 2 - 20], -95, 120, -190);
       }
       case 'selection': {
-        const place = this.locate(focus.selection);
-        if (!place)
+        const pose = this.pointOf(focus.selection);
+        if (!pose)
           return { position: this.camera.position.clone(), target: this.controls.target.clone() };
-        const point = slotPoint(layout, place.slot, place.bays);
-        return from(new THREE.Vector3(point.x, point.y, point.z), 26, 34, -40);
+        // Step back far enough to show a moving container together with its target.
+        const move =
+          focus.selection.type === 'container' ? this.playback.moveOf(focus.selection.index) : null;
+        const end = move === null ? undefined : this.playback.move(move).keys.at(-1);
+        const way = end ? Math.hypot(end[1] - pose.x, end[3] - pose.z) : 0;
+        const scale = THREE.MathUtils.clamp(way / 60, 1, 3.4);
+        return from([pose.x, pose.y, pose.z], -58 * scale, 62 * scale, -92 * scale);
       }
     }
   }
@@ -456,7 +984,7 @@ export class TerminalScene {
     this.requestRender();
   }
 
-  private readonly cancelFlight = (): void => {
+  private readonly stopFlight = (): void => {
     this.flight = null;
   };
 
@@ -466,6 +994,37 @@ export class TerminalScene {
 
   private readonly render = (now: number): void => {
     this.frame = 0;
+    // A long pause, for example a hidden window, must not cause a jump.
+    const elapsed = this.lastFrame === 0 ? 0 : Math.min((now - this.lastFrame) / 1000, 0.1);
+    this.lastFrame = now;
+    if (this.speed > 0 && !this.playback.finished) {
+      this.animation += elapsed;
+      this.materials.water.normalMap?.offset.set(this.animation * 0.012, this.animation * 0.02);
+      this.step(elapsed * this.speed);
+      if (now - this.lastTick >= TICK_MS || this.playback.finished) {
+        this.lastTick = now;
+        this.tick();
+      }
+      this.requestRender();
+    }
+    this.moveCamera(now);
+    if (this.theme === 'dark') this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+    this.placeLabels();
+  };
+
+  private moveCamera(now: number): void {
+    // Follow the selected container while it moves.
+    const point = this.following && this.selectionPoint();
+    if (this.following && point) {
+      const way = point.clone().sub(this.following);
+      this.following.copy(point);
+      for (const vector of this.flight
+        ? [this.flight.to.position, this.flight.to.target]
+        : [this.camera.position, this.controls.target]) {
+        vector.add(way);
+      }
+    }
     if (this.flight) {
       const { start, from, to } = this.flight;
       const progress = THREE.MathUtils.clamp((now - start) / FLIGHT_MS, 0, 1);
@@ -477,19 +1036,48 @@ export class TerminalScene {
     }
     // Reports "change" while the movement fades out, which requests the next frame.
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
-  };
+  }
+
+  private project(point: THREE.Vector3): { x: number; y: number } {
+    this.camera.updateMatrixWorld();
+    const projected = point.project(this.camera);
+    return {
+      x: ((projected.x + 1) / 2) * this.host.clientWidth,
+      y: ((1 - projected.y) / 2) * this.host.clientHeight,
+    };
+  }
+
+  private placeLabels(): void {
+    for (const { group, label } of this.ships) {
+      const point = new THREE.Vector3(0, 27, -59).applyMatrix4(group.matrixWorld);
+      const inFront = point.clone().applyMatrix4(this.camera.matrixWorldInverse).z < 0;
+      label.hidden = !group.visible || !inFront;
+      if (label.hidden) continue;
+      const { x, y } = this.project(point);
+      label.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -100%)`;
+    }
+  }
 
   private resize(): void {
     const { clientWidth, clientHeight } = this.host;
     if (clientWidth === 0 || clientHeight === 0) return;
     this.renderer.setSize(clientWidth, clientHeight);
+    this.composer.setSize(clientWidth, clientHeight);
+    this.routes.setSize(clientWidth, clientHeight);
+    for (const { rim } of this.ships) rim.resolution.set(clientWidth, clientHeight);
     this.camera.aspect = clientWidth / clientHeight;
-    this.camera.updateProjectionMatrix();
+    this.camera.setViewOffset(
+      clientWidth,
+      clientHeight,
+      -PANEL_SHIFT,
+      0,
+      clientWidth,
+      clientHeight,
+    );
     this.requestRender();
   }
 
-  // --- Picking ------------------------------------------------------------------------------
+  // --- Picking --------------------------------------------------------------------------------
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     this.pointerStart = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
@@ -501,7 +1089,7 @@ export class TerminalScene {
     // A longer movement rotates the view and is not a click.
     if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
     this.host.focus({ preventScroll: true });
-    this.onPick(this.pick(event));
+    this.events.onPick(this.pick(event));
   };
 
   private pick(event: PointerEvent): Selection | null {
@@ -511,60 +1099,25 @@ export class TerminalScene {
       1 - ((event.clientY - bounds.top) / bounds.height) * 2,
     );
     this.raycaster.setFromCamera(pointer, this.camera);
-    const targets: THREE.Object3D[] = this.boxes.map(({ mesh }) => mesh);
+    const targets: THREE.Object3D[] = [
+      this.boxes.twenty.mesh,
+      this.boxes.forty.mesh,
+      ...[...this.marks.values()].map(({ body }) => body),
+      ...[...this.shownTrucks.values()].map(({ group }) => group),
+    ];
     if (this.plates.visible) targets.push(this.plates);
-    const hit = this.raycaster.intersectObjects(targets, false)[0];
-    if (hit?.instanceId === undefined) return null;
+    const hit = this.raycaster.intersectObjects(targets, true)[0];
+    if (!hit) return null;
     if (hit.object === this.plates) {
-      const slot = this.snapshot.freeSlots[hit.instanceId];
+      const slot = this.plateSlots[hit.instanceId ?? -1];
       return slot ? { type: 'free', slot } : null;
     }
-    const container = this.boxes.find(({ mesh }) => mesh === hit.object)?.containers[
-      hit.instanceId
-    ];
-    return container ? { type: 'container', id: container.id } : null;
+    const boxes = Object.values(this.boxes).find(({ mesh }) => mesh === hit.object);
+    const container: unknown = boxes
+      ? boxes.indexes[hit.instanceId ?? -1]
+      : (hit.object.userData.container ?? hit.object.parent?.userData.container);
+    return typeof container === 'number' ? { type: 'container', index: container } : null;
   }
 }
 
-interface View {
-  position: THREE.Vector3;
-  target: THREE.Vector3;
-}
-
-/** Grey ribs and a darker frame, multiplied with the colour of each container. */
-function containerTexture(): THREE.CanvasTexture {
-  const { canvas, context } = createCanvas(256, 128);
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, 256, 128);
-  context.fillStyle = '#dedede';
-  for (let x = 8; x < 248; x += 12) context.fillRect(x, 8, 5, 112);
-  context.strokeStyle = '#8c8c8c';
-  context.lineWidth = 8;
-  context.strokeRect(2, 2, 252, 124);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function labelTexture(text: string, color: string): THREE.CanvasTexture {
-  const { canvas, context } = createCanvas(128, 128);
-  context.fillStyle = color;
-  context.font = "700 104px 'Segoe UI', system-ui, sans-serif";
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(text, 64, 70);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  return texture;
-}
-
-function createCanvas(width: number, height: number) {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('2D canvas is not available');
-  return { canvas, context };
-}
+type Point3 = [number, number, number];

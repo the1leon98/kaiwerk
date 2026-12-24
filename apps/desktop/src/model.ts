@@ -1,4 +1,4 @@
-// Mirrors the data returned by the Rust core (crates/kaiwerk-core/src/snapshot.rs).
+// Mirrors the data returned by the Rust core (crates/kaiwerk-core, demo.rs and simulation.rs).
 
 export interface Slot {
   block: number;
@@ -15,37 +15,104 @@ export interface Block {
   reeferBays: number;
 }
 
-export interface Container {
+export interface ContainerInfo {
   id: string;
   size: 'twenty' | 'forty';
   kind: 'standard' | 'reefer' | 'empty';
   weightKg: number;
   departure: 'truck' | 'ship';
+  /** Counted from the start of the day. */
   departsInHours: number;
-  slot: Slot;
-  /** Containers above that leave later and must be moved first. */
-  blockedBy: number;
+}
+
+export interface Geometry {
+  bay: number;
+  row: number;
+  tier: number;
+  yardStart: number;
+  yardEnd: number;
+  width: number;
+  blockCenters: number[];
+  waterside: number;
+  landside: number;
+  road: number;
+  deck: number;
+}
+
+export interface Layout {
+  name: string;
+  blocks: Block[];
+  quayCranes: number;
 }
 
 export interface TerminalSnapshot {
   simulated: boolean;
-  layout: { name: string; blocks: Block[]; quayCranes: number };
-  containers: Container[];
+  layout: Layout;
+  geometry: Geometry;
+  containers: (ContainerInfo & { slot: Slot; blockedBy: number })[];
   freeSlots: Slot[];
   capacityTeu: number;
   usedTeu: number;
 }
 
-export type Selection = { type: 'container'; id: string } | { type: 'free'; slot: Slot };
-
-/** Blocked containers count as a problem when they leave within this time. */
-export const URGENT_HOURS = 12;
-
-export function isUrgent(container: Container): boolean {
-  return container.blockedBy > 0 && container.departsInHours <= URGENT_HOURS;
+export interface Point {
+  x: number;
+  y: number;
+  z: number;
 }
 
-export function baysOf(container: Container): number {
+/** `[time in seconds, x, y, z, heading in radians]` */
+export type Key = [number, number, number, number, number];
+
+export type MoveKind = 'import' | 'export' | 'delivery' | 'pickup' | 'rehandle';
+
+export type Place =
+  | { type: 'yard'; slot: Slot }
+  | { type: 'ship'; ship: number; at: Point }
+  | { type: 'truck'; truck: number };
+
+export interface Move {
+  kind: MoveKind;
+  container: number;
+  from: Place;
+  to: Place;
+  keys: Key[];
+}
+
+export interface Ship {
+  name: string;
+  arrives: number;
+  berthed: number;
+  departs: number | null;
+  keys: Key[];
+}
+
+export interface Day {
+  duration: number;
+  arrivals: (ContainerInfo & { from: Place })[];
+  ships: Ship[];
+  moves: Move[];
+  quayCranes: Key[][];
+  blockCranes: Key[][];
+  vehicles: Key[][];
+  trucks: Key[][];
+}
+
+export interface DemoDay {
+  start: TerminalSnapshot;
+  day: Day;
+}
+
+export type Selection = { type: 'container'; index: number } | { type: 'free'; slot: Slot };
+
+/** Jobs are shown in four colours. Both truck directions share one. */
+export type JobGroup = 'import' | 'export' | 'truck' | 'rehandle';
+
+export function jobGroup(kind: MoveKind): JobGroup {
+  return kind === 'delivery' || kind === 'pickup' ? 'truck' : kind;
+}
+
+export function baysOf(container: ContainerInfo): number {
   return container.size === 'forty' ? 2 : 1;
 }
 
@@ -54,105 +121,31 @@ export function sameSlot(a: Slot, b: Slot): boolean {
 }
 
 /** Readable position, counted from 1: block, bay, row, tier. */
-export function slotLabel(snapshot: TerminalSnapshot, slot: Slot): string {
-  const block = snapshot.layout.blocks[slot.block]?.name ?? '?';
+export function slotLabel(layout: Layout, slot: Slot): string {
+  const block = layout.blocks[slot.block]?.name ?? '?';
   const bay = String(slot.bay + 1).padStart(2, '0');
   return `${block}-${bay}-${slot.row + 1}-${slot.tier + 1}`;
 }
 
-export function hasPower(snapshot: TerminalSnapshot, slot: Slot): boolean {
-  const block = snapshot.layout.blocks[slot.block];
+export function hasPower(layout: Layout, slot: Slot): boolean {
+  const block = layout.blocks[slot.block];
   return block !== undefined && slot.bay >= block.bays - block.reeferBays;
 }
 
-/** Used share of every block, from 0 to 1. */
-export function blockFill(snapshot: TerminalSnapshot): number[] {
-  const used = snapshot.layout.blocks.map(() => 0);
-  for (const container of snapshot.containers) {
-    used[container.slot.block] = (used[container.slot.block] ?? 0) + baysOf(container);
-  }
-  return snapshot.layout.blocks.map(
-    (block, index) => (used[index] ?? 0) / (block.bays * block.rows * block.tiers),
-  );
+/** Bottom centre of a yard position that is `bays` bays long, in metres. */
+export function slotPoint(start: TerminalSnapshot, slot: Slot, bays: number): Point {
+  const { geometry, layout } = start;
+  const rows = layout.blocks[slot.block]?.rows ?? 0;
+  return {
+    x: (geometry.blockCenters[slot.block] ?? 0) - (slot.row - (rows - 1) / 2) * geometry.row,
+    y: slot.tier * geometry.tier,
+    z: geometry.yardStart + (slot.bay + bays / 2) * geometry.bay,
+  };
 }
 
-/** Finds containers by part of their number. Spaces, hyphens and case do not matter. */
-export function searchContainers(
-  snapshot: TerminalSnapshot,
-  input: string,
-  limit = 6,
-): Container[] {
-  const text = input.replace(/[\s-]/g, '').toUpperCase();
-  if (text === '') return [];
-  const matches: Container[] = [];
-  for (const container of snapshot.containers) {
-    if (container.id.includes(text)) matches.push(container);
-    if (matches.length === limit) break;
-  }
-  return matches;
-}
-
-export type Direction = 'left' | 'right' | 'forward' | 'back' | 'up' | 'down';
-
-/**
- * Moves the selection to the next container or free position. Moving sideways keeps
- * the height if possible and otherwise takes the top of the next stack.
- */
-export function moveSelection(
-  snapshot: TerminalSnapshot,
-  selection: Selection | null,
-  direction: Direction,
-): Selection | null {
-  if (selection === null) {
-    const first = snapshot.containers[0];
-    return first ? { type: 'container', id: first.id } : null;
-  }
-  const current =
-    selection.type === 'free'
-      ? { slot: selection.slot, bays: 1 }
-      : findSpan(snapshot, selection.id);
-  const block = current && snapshot.layout.blocks[current.slot.block];
-  if (!current || !block) return selection;
-
-  let { block: blockIndex, bay, row, tier } = current.slot;
-  if (direction === 'up') tier += 1;
-  if (direction === 'down') tier -= 1;
-  if (direction === 'forward') bay -= 1;
-  if (direction === 'back') bay += current.bays;
-  if (direction === 'left') row -= 1;
-  if (direction === 'right') row += 1;
-  if (row < 0) {
-    blockIndex -= 1;
-    row = (snapshot.layout.blocks[blockIndex]?.rows ?? 0) - 1;
-  } else if (row >= block.rows) {
-    blockIndex += 1;
-    row = 0;
-  }
-
-  const vertical = direction === 'up' || direction === 'down';
-  for (let height = tier; height >= 0; height -= 1) {
-    const found = at(snapshot, { block: blockIndex, bay, row, tier: height });
-    if (found) return found;
-    if (vertical) break;
-  }
-  return selection;
-}
-
-function findSpan(snapshot: TerminalSnapshot, id: string) {
-  const container = snapshot.containers.find((item) => item.id === id);
-  return container && { slot: container.slot, bays: baysOf(container) };
-}
-
-function at(snapshot: TerminalSnapshot, slot: Slot): Selection | null {
-  const container = snapshot.containers.find(
-    ({ slot: own, ...rest }) =>
-      own.block === slot.block &&
-      own.row === slot.row &&
-      own.tier === slot.tier &&
-      slot.bay >= own.bay &&
-      slot.bay < own.bay + (rest.size === 'forty' ? 2 : 1),
-  );
-  if (container) return { type: 'container', id: container.id };
-  const free = snapshot.freeSlots.find((item) => sameSlot(item, slot));
-  return free ? { type: 'free', slot: free } : null;
+/** The day starts at six in the morning. */
+export function clock(seconds: number): string {
+  const minutes = Math.floor(seconds / 60) + 6 * 60;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(Math.floor(minutes / 60) % 24)}:${pad(minutes % 60)}`;
 }

@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import type { Selection, TerminalSnapshot } from '../src/model';
+import type { DemoDay, Selection } from '../src/model';
 
-const demo = JSON.parse(readFileSync('fixtures/demo.json', 'utf8')) as TerminalSnapshot;
+const demo = JSON.parse(readFileSync('fixtures/demo.json', 'utf8')) as DemoDay;
+const { containers, freeSlots } = demo.start;
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -18,21 +19,21 @@ async function clickInScene(page: Page, selection: Selection) {
   await page.locator('.scene canvas').click({ position: point });
 }
 
-/** The highest container of a full stack cannot be hidden by its own stack. */
-const top = demo.containers.find((container) => container.slot.tier === 3);
-
 test('a click selects exactly the container under the pointer', async ({ page }) => {
-  if (!top) throw new Error('The demo needs a full stack');
-  await page.getByRole('searchbox').fill(top.id);
+  // The highest container of a full stack cannot be hidden by its own stack.
+  const index = containers.findIndex((container) => container.slot.tier === 3);
+  const id = containers[index]?.id ?? '';
+  await page.getByRole('searchbox').fill(id);
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Auswahl aufheben' }).click();
-  await clickInScene(page, { type: 'container', id: top.id });
-  await expect(page.getByRole('heading', { name: top.id })).toBeVisible();
+  await clickInScene(page, { type: 'container', index });
+  await expect(page.getByRole('heading', { name: id })).toBeVisible();
 });
 
-test('free positions can be selected and hidden', async ({ page }) => {
+test('free positions can be shown, selected and hidden', async ({ page }) => {
   await page.getByRole('button', { name: 'Von oben' }).click();
-  const slot = demo.freeSlots.find((item) => item.block === 4 && item.tier === 3);
+  await page.getByLabel('Freie Plätze').check();
+  const slot = freeSlots.find((item) => item.block === 4 && item.tier === 3);
   if (!slot) throw new Error('The demo needs a free position on tier 4');
   await clickInScene(page, { type: 'free', slot });
   await expect(page.getByRole('heading', { name: 'Freier Platz' })).toBeVisible();
@@ -44,8 +45,43 @@ test('free positions can be selected and hidden', async ({ page }) => {
 test('the scene can be used with the keyboard', async ({ page }) => {
   await page.getByRole('application').focus();
   await page.keyboard.press('ArrowUp');
-  const first = demo.containers[0]?.id ?? '';
+  const first = containers[0]?.id ?? '';
   await expect(page.getByRole('heading', { name: first })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { name: first })).toBeHidden();
+});
+
+test('a moving container can be clicked and followed to its target', async ({ page }) => {
+  await page.evaluate(() => window.kaiwerkScene?.skip(330));
+  const move = demo.day.moves.find(
+    ({ keys, kind }) =>
+      kind === 'import' && (keys[0]?.[0] ?? 0) < 330 && (keys.at(-1)?.[0] ?? 0) > 330,
+  );
+  if (!move) throw new Error('The demo needs a container on its way from a ship');
+  const info = [...containers, ...demo.day.arrivals][move.container];
+  const id = info?.id ?? '';
+  await page.getByRole('button', { name: id }).click();
+  await page.getByRole('button', { name: 'Auswahl aufheben' }).click();
+  await clickInScene(page, { type: 'container', index: move.container });
+  const details = page.getByRole('region', { name: id });
+  await expect(details.getByText('Schiff ins Lager')).toBeVisible();
+
+  await page.evaluate(
+    (end) => window.kaiwerkScene?.skip(end - 330 + 1),
+    move.keys.at(-1)?.[0] ?? 0,
+  );
+  await expect(details.getByText('Stellplatz')).toBeVisible();
+});
+
+test('time passes, stops and starts again', async ({ page }) => {
+  const clock = page.getByTitle('Simulierte Uhrzeit');
+  await expect(clock).toHaveText('06:00');
+  await page.getByRole('button', { name: '60×' }).click();
+  await page.getByRole('button', { name: 'Abspielen' }).click();
+  await expect(clock).not.toHaveText('06:00', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Anhalten' }).click();
+  await page.evaluate(() => window.kaiwerkScene?.skip(3600));
+  await expect(clock).toHaveText(/^07:/);
+  await page.getByRole('button', { name: 'Tag neu starten' }).click();
+  await expect(clock).toHaveText('06:00');
 });

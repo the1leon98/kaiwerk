@@ -1,19 +1,27 @@
 import { useId, useState } from 'react';
 import type { Language, Translate } from '../i18n';
-import { searchContainers, slotLabel, type Selection, type TerminalSnapshot } from '../model';
+import { slotLabel, type Selection } from '../model';
+import type { Playback } from '../playback';
 import type { Theme } from '../preferences';
+import type { Focus } from '../scene/TerminalScene';
+import { searchContainers, yardSlot } from '../selection';
+
+const VIEWS = ['overview', 'quay', 'yard', 'gate', 'top'] as const;
 
 interface Props {
   t: Translate;
   language: Language;
   theme: Theme;
-  snapshot: TerminalSnapshot | null;
+  playback: Playback;
+  focus: Focus;
+  onFocus: (focus: Focus) => void;
   onLanguage: (language: Language) => void;
   onTheme: (theme: Theme) => void;
   onSelect: (selection: Selection) => void;
 }
 
-export function TopBar({ t, language, theme, snapshot, onLanguage, onTheme, onSelect }: Props) {
+export function TopBar(props: Props) {
+  const { t, language, theme, playback, focus, onFocus, onLanguage, onTheme, onSelect } = props;
   const themeLabel = t(theme === 'light' ? 'toDark' : 'toLight');
   return (
     <header className="topbar">
@@ -21,7 +29,19 @@ export function TopBar({ t, language, theme, snapshot, onLanguage, onTheme, onSe
       <span className="badge" title={t('simulatedHint')}>
         {t('simulated')}
       </span>
-      {snapshot && <Search t={t} snapshot={snapshot} onSelect={onSelect} />}
+      <nav className="pill" aria-label={t('view')}>
+        {VIEWS.map((type) => (
+          <button
+            key={type}
+            type="button"
+            aria-pressed={focus.type === type}
+            onClick={() => onFocus({ type })}
+          >
+            {t(`view${type}`)}
+          </button>
+        ))}
+      </nav>
+      <Search t={t} playback={playback} onSelect={onSelect} />
       <button
         type="button"
         className="button"
@@ -49,22 +69,22 @@ export function TopBar({ t, language, theme, snapshot, onLanguage, onTheme, onSe
 
 function Search({
   t,
-  snapshot,
+  playback,
   onSelect,
 }: {
   t: Translate;
-  snapshot: TerminalSnapshot;
+  playback: Playback;
   onSelect: (selection: Selection) => void;
 }) {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(false);
   const listId = useId();
-  const matches = searchContainers(snapshot, text);
   const visible = open && text.trim() !== '';
+  const matches = visible ? searchContainers(playback, text) : [];
 
-  const choose = (id: string) => {
-    onSelect({ type: 'container', id });
-    setText(id);
+  const choose = (index: number) => {
+    onSelect({ type: 'container', index });
+    setText(playback.containers[index]?.id ?? '');
     setOpen(false);
   };
 
@@ -74,8 +94,8 @@ function Search({
       role="search"
       onSubmit={(event) => {
         event.preventDefault();
-        const first = matches[0];
-        if (first) choose(first.id);
+        const first = searchContainers(playback, text)[0];
+        if (first !== undefined) choose(first);
         else setOpen(true);
       }}
       onBlur={(event) => {
@@ -101,12 +121,17 @@ function Search({
         }}
       />
       <div id={listId} className="results" hidden={!visible}>
-        {matches.map((container) => (
-          <button key={container.id} type="button" onClick={() => choose(container.id)}>
-            <span className="number">{container.id}</span>
-            <span className="muted number">{slotLabel(snapshot, container.slot)}</span>
-          </button>
-        ))}
+        {matches.map((index) => {
+          const slot = yardSlot(playback, index);
+          return (
+            <button key={index} type="button" onClick={() => choose(index)}>
+              <span className="number">{playback.containers[index]?.id}</span>
+              <span className="muted number">
+                {slot && slotLabel(playback.demo.start.layout, slot)}
+              </span>
+            </button>
+          );
+        })}
         {matches.length === 0 && (
           <p className="muted" role="status">
             {t('notFound')}
