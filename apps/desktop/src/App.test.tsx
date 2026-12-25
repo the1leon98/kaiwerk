@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import fixture from '../fixtures/demo.json';
 import planned from '../fixtures/planned.json';
 import { App } from './App';
-import { loadBest, loadDay, replan } from './load';
+import { loadBest, loadDay, loadUnlearned, replan } from './load';
 import type { Day, DemoDay } from './model';
 import type { Playback, Summary } from './playback';
 
@@ -40,6 +40,7 @@ beforeEach(() => {
   load.mockReset().mockResolvedValue(demo);
   plan.mockReset().mockResolvedValue(other);
   vi.mocked(loadBest).mockResolvedValue({ extraMoves: 7, fetched: 100, inTheWay: 3 });
+  vi.mocked(loadUnlearned).mockResolvedValue({ extraMoves: 9, fetched: 100, inTheWay: 5 });
 });
 afterEach(cleanup);
 
@@ -181,8 +182,8 @@ async function openPlanner() {
 
 it('explains its suggestions and plans the day again when they are accepted', async () => {
   const { playback, panel } = await openPlanner();
-  expect(panel.textContent).toMatch(/fährt erst \d+ Std\. nach ihm ab|noch nichts darunter/);
-  expect(panel.textContent).toContain('müsste dann umgestapelt werden');
+  expect(panel.textContent).toMatch(/erst \d+ Std\. nach ihm|noch nichts darunter/);
+  expect(panel.textContent).toMatch(/Risiko für Umstapeln: \d+\s%/);
   fireEvent.click(screen.getByRole('button', { name: 'Alle bestätigen' }));
   expect(panel.textContent).toContain('Der Tag wird neu geplant');
   expect(await screen.findByRole('button', { name: 'Wieder einzeln entscheiden' })).toBeTruthy();
@@ -194,6 +195,29 @@ it('explains its suggestions and plans the day again when they are accepted', as
   fireEvent.click(screen.getByRole('button', { name: /Entscheidungen löschen/ }));
   expect(playback.demo.day).toBe(demo.day);
   expect(scene.props?.run).toBe(1);
+});
+
+it('shows what was learned about pickups and what it helps', async () => {
+  const { panel } = await openPlanner();
+  fireEvent.click(screen.getByRole('button', { name: 'Abholzeiten' }));
+  const { quality } = demo.knowledge;
+  expect(panel.textContent).toContain(`Gelernt${Math.round(quality.error)} Std.`);
+  expect(panel.textContent).toContain('Kaffee');
+  await vi.waitFor(() => expect(panel.querySelector('tbody')?.textContent).toContain('97'));
+});
+
+it('gives a forecast with reasons for a container that a truck will fetch', async () => {
+  const index = demo.start.containers.findIndex(({ typicalHours }) => typicalHours !== null);
+  const id = demo.start.containers[index]?.id ?? '';
+  render(<App />);
+  const search = await screen.findByRole('searchbox');
+  fireEvent.change(search, { target: { value: id } });
+  fireEvent.submit(search);
+  const { textContent } = screen.getByRole('complementary', { name: id });
+  expect(textContent).toMatch(/Voraussichtliche AbholungIn etwa \d+ (Std\.|Tagen)/);
+  expect(textContent).toMatch(/In 8 von 10 Fällen in \d+ bis \d+ Std\./);
+  expect(textContent).toMatch(/Empfänger \d+/);
+  expect(textContent).not.toContain('Lkw, in');
 });
 
 it('settles a rejected suggestion without a new plan', async () => {

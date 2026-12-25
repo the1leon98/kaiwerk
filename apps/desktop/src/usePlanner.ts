@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { loadBest, replan } from './load';
+import { loadBest, loadUnlearned, replan } from './load';
 import type { Decision, Tally } from './model';
 import type { Playback, Translation } from './playback';
 import { acceptsAll, LEAD, tallyOf } from './planning';
@@ -11,15 +11,20 @@ export function usePlanner(playback: Playback, onReplaced: (translate: Translati
   const [state, setState] = useState<'ready' | 'busy' | 'failed'>('ready');
   const [day, setDay] = useState(first);
   const [best, setBest] = useState<Tally | null>(null);
+  const [unlearned, setUnlearned] = useState<Tally | null>(null);
   /** The newest decisions, those of the shown day, and whether a plan is being calculated. */
   const work = useRef({ wanted: decisions, shown: decisions, running: false });
 
   useEffect(() => {
     let active = true;
-    loadBest().then(
-      (tally) => active && setBest(tally),
-      (error: unknown) => console.error(error),
-    );
+    const load = (source: () => Promise<Tally>, show: (tally: Tally) => void) => {
+      source().then(
+        (tally) => active && show(tally),
+        (error: unknown) => console.error(error),
+      );
+    };
+    load(loadBest, setBest);
+    load(loadUnlearned, setUnlearned);
     return () => {
       active = false;
     };
@@ -88,8 +93,8 @@ export function usePlanner(playback: Playback, onReplaced: (translate: Translati
   }, [first, show]);
 
   const plans = useMemo(
-    () => ({ without: tallyOf(first), mine: tallyOf(day), best }),
-    [first, day, best],
+    () => ({ without: tallyOf(first), mine: tallyOf(day), best, unlearned }),
+    [first, day, best, unlearned],
   );
   return { decisions, state, plans, decide, forget };
 }

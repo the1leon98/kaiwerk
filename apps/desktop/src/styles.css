@@ -800,6 +800,19 @@ input {
   margin-top: 16px;
 }
 
+.parts {
+  margin-bottom: 10px;
+}
+
+.learned .bar span {
+  background: var(--text);
+}
+
+.pickup ul {
+  margin: 6px 0;
+  list-style: none;
+}
+
 .comparison {
   width: 100%;
   margin-top: 12px;

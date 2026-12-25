@@ -25,6 +25,7 @@ export interface JourneyStep {
 /** All steps of a container. The first one that is not done yet is the current one. */
 export function journeyOf(playback: Playback, container: number): JourneyStep[] {
   const { cargo, stages } = playback.demo.day;
+  const surprise = isPickupUnknown(playback, container);
   let current = true;
   return (cargo[container]?.steps ?? []).flatMap(([index, time]): JourneyStep[] => {
     const stage = stages[index];
@@ -32,8 +33,18 @@ export function journeyOf(playback: Playback, container: number): JourneyStep[] 
     if (time !== null && time <= playback.time) return [{ stage, time, state: 'done' as const }];
     const state = current ? ('current' as const) : ('open' as const);
     current = false;
-    return [{ stage, time, state }];
+    const unknown = surprise && (stage === 'pickedup' || stage === 'gateout');
+    return [{ stage, time: unknown ? null : time, state }];
   });
+}
+
+/** Nobody knows when a truck comes for an import container until it is on its way. */
+function isPickupUnknown(playback: Playback, container: number): boolean {
+  if ((playback.containers[container]?.typicalHours ?? null) === null) return false;
+  const pickup = playback.demo.day.moves.find(
+    ({ kind, container: own }) => kind === 'pickup' && own === container,
+  );
+  return pickup?.to.type !== 'truck' || playback.truckPose(pickup.to.truck) === null;
 }
 
 export function currentStage(playback: Playback, container: number): Stage | null {

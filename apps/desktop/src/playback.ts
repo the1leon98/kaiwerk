@@ -1,3 +1,4 @@
+import { hoursLeft } from './forecast';
 import { trackPoint } from './site';
 import {
   baysOf,
@@ -193,6 +194,10 @@ export class Playback {
   private next = 0;
   private extraMoves = 0;
   private yardCache: YardState | null = null;
+  /** Time at which a container was put into the yard. */
+  private stored: (number | null)[] = [];
+  /** Forecasts only change once an hour. */
+  private expected: { hour: number; leaves: number[] } = { hour: -1, leaves: [] };
 
   constructor(public demo: DemoDay) {
     this.restart();
@@ -245,6 +250,11 @@ export class Playback {
       ...day.arrivals.map(({ from }) => from),
     ];
     this.moving = this.places.map(() => null);
+    this.expected = { hour: -1, leaves: [] };
+    const stage = day.stages.indexOf('stored');
+    this.stored = day.cargo.map(
+      ({ steps }) => steps.find(([index]) => index === stage)?.[1] ?? null,
+    );
   }
 
   /** Moves the time forward. Returns the containers whose resting place changed. */
@@ -282,6 +292,30 @@ export class Playback {
     const move = this.demo.day.moves[index];
     if (!move) throw new Error(`Unknown move ${index}`);
     return move;
+  }
+
+  /** Hours until `share` of all such containers are fetched, or null without a forecast. */
+  pickupIn(container: number, share: number): number | null {
+    const typical = this.containers[container]?.typicalHours ?? null;
+    const stored = this.stored[container] ?? null;
+    if (typical === null || stored === null || stored > this.time) return null;
+    // Forecasts are renewed every hour, as in the core.
+    const now = Math.floor(this.time / 3600);
+    const waited = Math.max(0, now - stored / 3600);
+    return hoursLeft(this.demo.knowledge.model, typical, waited, share);
+  }
+
+  /** Expected departure in full hours from the start of the day. */
+  leaves(container: number): number {
+    const hour = Math.floor(this.time / 3600);
+    if (this.expected.hour !== hour) this.expected = { hour, leaves: [] };
+    const { leaves } = this.expected;
+    // A container that is not in the yard yet has no forecast of its own to keep.
+    const known = leaves[container];
+    if (known !== undefined) return known;
+    const left = this.pickupIn(container, 0.5);
+    if (left === null) return this.containers[container]?.departsInHours ?? 0;
+    return (leaves[container] = Math.round(hour + left));
   }
 
   /** The move a container is part of right now. */
@@ -408,10 +442,9 @@ export class Playback {
           freeSlots.push({ block: blockIndex, bay, row, tier: stack.length });
         }
         stack.forEach((index, tier) => {
-          const hours = this.containers[index]?.departsInHours ?? 0;
-          const count = stack
-            .slice(tier + 1)
-            .filter((above) => (this.containers[above]?.departsInHours ?? 0) > hours).length;
+          if (tier === stack.length - 1) return;
+          const hours = this.leaves(index);
+          const count = stack.slice(tier + 1).filter((above) => this.leaves(above) > hours).length;
           if (count > 0) blockedBy.set(index, count);
         });
       });
@@ -433,6 +466,6 @@ export class Playback {
   isUrgent(container: number): boolean {
     const info = this.containers[container];
     if (!info || !this.yard().blockedBy.has(container)) return false;
-    return info.departsInHours - this.time / 3600 <= Playback.URGENT_HOURS;
+    return this.leaves(container) - this.time / 3600 <= Playback.URGENT_HOURS;
   }
 }

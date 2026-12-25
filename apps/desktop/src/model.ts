@@ -22,8 +22,10 @@ export interface ContainerInfo {
   kind: 'standard' | 'reefer' | 'empty';
   weightKg: number;
   departure: 'truck' | 'ship' | 'rail' | 'warehouse';
-  /** Counted from the start of the day. */
+  /** Expected departure, counted from the start of the day. */
   departsInHours: number;
+  /** Typical hours in the yard if the receiver decides when a truck comes, otherwise null. */
+  typicalHours: number | null;
 }
 
 export interface Geometry {
@@ -200,6 +202,8 @@ export interface Cargo {
   check: 'none' | 'xray' | 'inspection';
   goods: number;
   port: number;
+  /** Known for import containers that a truck fetches. */
+  receiver: number | null;
   steps: [number, number | null][];
 }
 
@@ -264,16 +268,20 @@ export interface Day {
   inTheWay: number;
 }
 
-/** A position in the yard and the first planned departure below it, in hours of the day. */
+/** A position in the yard and the first expected departure below it, in hours of the day. */
 export interface Position {
   slot: Slot;
   belowLeaves: number | null;
+  /** Chance that the container has to be moved there, from 0 to 1. */
+  risk: number;
 }
 
 export interface Suggestion {
   container: number;
   /** Time at which the position is fixed. */
   at: number;
+  /** Expected departure of the container in hours of the day. */
+  leaves: number;
   planned: Position;
   simple: Position;
   accepted: boolean;
@@ -293,7 +301,32 @@ export interface Tally {
   inTheWay: number;
 }
 
+/** What was learned from past pickups, see forecast.rs in the core. */
+export interface Model {
+  /** Usual hours from storage to pickup. */
+  usual: number;
+  /** Factors by kind of goods (refrigerated ones last), receiver, port and size. */
+  goods: number[];
+  receivers: number[];
+  ports: number[];
+  sizes: number[];
+  /** Real hours divided by typical hours, from the earliest to the latest pickup. */
+  ratios: number[];
+}
+
+export interface Knowledge {
+  model: Model;
+  quality: {
+    learnedFrom: number;
+    testedOn: number;
+    /** Mean error in hours with one average for all, and with the model. */
+    averageError: number;
+    error: number;
+  };
+}
+
 export interface DemoDay {
+  knowledge: Knowledge;
   start: TerminalSnapshot;
   day: Day;
 }

@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import type { Language, Translate } from '../i18n';
 import { clock, slotLabel, type Decision, type Suggestion, type Tally } from '../model';
 import type { Playback } from '../playback';
-import { acceptsAll, openSuggestions, LEAD, perHundred, type Open } from '../planning';
+import { acceptsAll, openSuggestions, LEAD, type Open } from '../planning';
 import { CloseButton } from './Fact';
+import { LearningPart } from './LearningPart';
+import { TallyTable } from './TallyTable';
 
 const VISIBLE = 3;
 
@@ -11,6 +14,8 @@ export interface Plans {
   without: Tally;
   mine: Tally;
   best: Tally | null;
+  /** As `best`, but the planner only knows the average time until a pickup. */
+  unlearned: Tally | null;
 }
 
 interface Props {
@@ -27,19 +32,64 @@ interface Props {
   onClose: () => void;
 }
 
-/** Suggested positions with their reasons, and what they save on the whole day. */
+const PARTS = ['suggestions', 'pickups'] as const;
+
+/** Suggested positions and what the planner has learned about pickups. */
 export function PlannerPanel(props: Props) {
-  const { t, playback, decisions, state, shown, onDecide, onForget, onClose } = props;
-  const all = acceptsAll(decisions);
-  const open = openSuggestions(playback, decisions);
+  const { t, language, playback, plans, onClose } = props;
+  const [part, setPart] = useState<(typeof PARTS)[number]>('suggestions');
   return (
     <section className="detail planner" aria-label={t('planning')}>
       <header>
         <h2>{t('planning')}</h2>
         <CloseButton label={t('closePanel')} onClick={onClose} />
       </header>
+      <div className="pill parts">
+        {PARTS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={part === name}
+            onClick={() => setPart(name)}
+          >
+            {t(`part${name}`)}
+          </button>
+        ))}
+      </div>
+      {part === 'suggestions' ? (
+        <SuggestionPart {...props} />
+      ) : (
+        <LearningPart
+          t={t}
+          language={language}
+          knowledge={playback.demo.knowledge}
+          unlearned={plans.unlearned}
+          learned={plans.best}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Suggested positions with their reasons, and what they save on the whole day. */
+function SuggestionPart(props: Props) {
+  const { t, language, playback, decisions, plans, state, shown, onDecide, onForget } = props;
+  const all = acceptsAll(decisions);
+  const open = openSuggestions(playback, decisions);
+  return (
+    <>
       <p className="muted small">{t('planningAbout')}</p>
-      <Comparison {...props} />
+      <TallyTable
+        t={t}
+        language={language}
+        caption={t('comparison')}
+        hint={t('tallyHint')}
+        columns={[
+          [t('planWithout'), plans.without],
+          [t('planMine'), plans.mine],
+          [t('planBest'), plans.best],
+        ]}
+      />
       <p className="note small" role="status">
         {state === 'busy' && t('replanning')}
         {state === 'failed' && t('replanFailed')}
@@ -77,53 +127,21 @@ export function PlannerPanel(props: Props) {
           {t('forgetDecisions')}
         </button>
       )}
-    </section>
+    </>
   );
 }
 
-function Comparison({ t, language, plans }: Props) {
-  const whole = new Intl.NumberFormat(language, { maximumFractionDigits: 0 });
-  const columns = [
-    [t('planWithout'), plans.without],
-    [t('planMine'), plans.mine],
-    [t('planBest'), plans.best],
-  ] as const;
-  const rows: [string, (tally: Tally) => number][] = [
-    [t('tallyMoves'), ({ extraMoves }) => extraMoves],
-    [t('tallyShare'), perHundred],
-    [t('tallyWay'), ({ inTheWay }) => inTheWay],
-  ];
-  return (
-    <table className="comparison" title={t('tallyHint')}>
-      <caption>{t('comparison')}</caption>
-      <thead>
-        <tr>
-          <td />
-          {columns.map(([name]) => (
-            <th key={name} scope="col">
-              {name}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(([name, value]) => (
-          <tr key={name}>
-            <th scope="row">{name}</th>
-            {columns.map(([column, tally]) => (
-              <td key={column} className="number">
-                {tally ? whole.format(value(tally)) : '…'}
-              </td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+function whyGood(t: Translate, below: number | null, own: number): string {
+  if (below === null) return t('whyEmpty');
+  if (below === own) return t('whySame');
+  return below > own
+    ? t('whyLater', { hours: below - own })
+    : t('whyEarlier', { hours: own - below });
 }
 
 function Item({
   t,
+  language,
   playback,
   item,
   accepted,
@@ -132,15 +150,9 @@ function Item({
   onShow,
 }: Props & { item: Open; accepted: boolean; active: boolean }) {
   const { layout } = playback.demo.start;
-  const { id, leaves, suggestion } = item;
-  const { planned, simple, at } = suggestion;
-  const gap = (planned.belowLeaves ?? 0) - leaves;
-  const good =
-    planned.belowLeaves === null
-      ? t('whyEmpty')
-      : gap < 1
-        ? t('whySame')
-        : t('whyLater', { hours: gap });
+  const { id, suggestion } = item;
+  const { planned, simple, at, leaves } = suggestion;
+  const percent = new Intl.NumberFormat(language, { style: 'percent' });
   return (
     <li aria-current={active}>
       <button
@@ -160,7 +172,11 @@ function Item({
         </span>
       </button>
       <p className="small">
-        {good} {t('whyNot', { hours: leaves - (simple.belowLeaves ?? 0) })}
+        {whyGood(t, planned.belowLeaves, leaves)}{' '}
+        {t('whyRisk', {
+          planned: percent.format(planned.risk),
+          simple: percent.format(simple.risk),
+        })}
       </p>
       <div className="choices">
         {!accepted && (

@@ -18,9 +18,9 @@ describe('suggestions', () => {
     playback.advance(900);
     const open = openSuggestions(playback, []);
     expect(open.length).toBeGreaterThan(10);
-    for (const { suggestion, leaves } of open) {
+    for (const { suggestion } of open) {
       expect(suggestion.at).toBeGreaterThan(900 + LEAD);
-      expect(suggestion.simple.belowLeaves ?? Infinity).toBeLessThan(leaves);
+      expect(suggestion.planned.risk).toBeLessThan(suggestion.simple.risk);
     }
     const id = open[0]?.id ?? '';
     const left = openSuggestions(playback, [decide(null, true), decide(id, false)]);

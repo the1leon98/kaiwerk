@@ -19,6 +19,13 @@ export async function loadBest(): Promise<Tally> {
   return tallyOf(await plannedFixture());
 }
 
+/** The same if the planner only knew the average time until a pickup. */
+export async function loadUnlearned(): Promise<Tally> {
+  if (isTauri()) return invoke<Tally>('unlearned_tally');
+  // The preview has no such day. Its own figures only fill the table.
+  return tallyOf((await loadDay()).day);
+}
+
 /** Calculates the day again with the decisions of the user. */
 export async function replan(decisions: Decision[]): Promise<Day> {
   if (isTauri()) return invoke<Day>('replan', { decisions });

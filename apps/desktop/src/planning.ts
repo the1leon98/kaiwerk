@@ -16,7 +16,6 @@ export function acceptsAll(decisions: Decision[]): boolean {
 export interface Open {
   id: string;
   size: 'twenty' | 'forty';
-  leaves: number;
   suggestion: Suggestion;
 }
 
@@ -28,7 +27,7 @@ export function openSuggestions(playback: Playback, decisions: Decision[]): Open
     const info = playback.containers[suggestion.container];
     if (!info || suggestion.at <= first || suggestion.at > first + WINDOW) return [];
     if (decided.has(info.id)) return [];
-    return [{ id: info.id, size: info.size, leaves: info.departsInHours, suggestion }];
+    return [{ id: info.id, size: info.size, suggestion }];
   });
 }
 

@@ -53,10 +53,12 @@ test('the scene can be used with the keyboard', async ({ page }) => {
 });
 
 test('a moving container can be clicked and followed to its target', async ({ page }) => {
-  await page.evaluate(() => window.kaiwerkScene?.skip(330));
+  // At this time the list of the newest jobs contains a container from a ship.
+  const now = 390;
+  await page.evaluate((time) => window.kaiwerkScene?.skip(time), now);
   const move = demo.day.moves.findLast(
     ({ keys, kind }) =>
-      kind === 'import' && (keys[0]?.[0] ?? 0) < 330 && (keys.at(-1)?.[0] ?? 0) > 330,
+      kind === 'import' && (keys[0]?.[0] ?? 0) < now && (keys.at(-1)?.[0] ?? 0) > now,
   );
   if (!move) throw new Error('The demo needs a container on its way from a ship');
   const info = [...containers, ...demo.day.arrivals][move.container];
@@ -68,8 +70,8 @@ test('a moving container can be clicked and followed to its target', async ({ pa
   await expect(details.getByText('Schiff ins Lager')).toBeVisible();
 
   await page.evaluate(
-    (end) => window.kaiwerkScene?.skip(end - 330 + 1),
-    move.keys.at(-1)?.[0] ?? 0,
+    (seconds) => window.kaiwerkScene?.skip(seconds),
+    (move.keys.at(-1)?.[0] ?? 0) - now + 1,
   );
   await expect(details.getByText('Stellplatz')).toBeVisible();
 });

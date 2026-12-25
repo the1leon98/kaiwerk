@@ -12,6 +12,7 @@ function container(id: string, slot: Slot, values: Partial<ContainerInfo> = {}) 
     weightKg: 10_000,
     departure: 'truck' as const,
     departsInHours: 10,
+    typicalHours: null,
     slot,
     blockedBy: 0,
     ...values,
@@ -20,6 +21,17 @@ function container(id: string, slot: Slot, values: Partial<ContainerInfo> = {}) 
 
 /** Two blocks with one row each. A: a 40-foot container and a stack of two. B is empty. */
 export const small: DemoDay = {
+  knowledge: {
+    model: {
+      usual: 100,
+      goods: [1.5],
+      receivers: [0.5, 1],
+      ports: [1],
+      sizes: [1, 1],
+      ratios: [0, 1, 2],
+    },
+    quality: { learnedFrom: 80, testedOn: 20, averageError: 40, error: 20 },
+  },
   start: {
     simulated: true,
     layout: {
@@ -108,6 +120,7 @@ export const small: DemoDay = {
       check: 'none' as const,
       goods: 0,
       port: 0,
+      receiver: null,
       steps: [
         [0, -9000],
         [1, -8000],

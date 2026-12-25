@@ -1,3 +1,4 @@
+import { reasonsOf, type Reason } from '../forecast';
 import { nameOf, type Language, type Translate } from '../i18n';
 import { areaOf, currentStage, customsState, journeyOf, type JourneyStep } from '../journey';
 import { jobGroup } from '../model';
@@ -67,9 +68,54 @@ export function JourneyPanel(props: Props) {
         </ol>
       </section>
 
+      <Pickup {...props} />
       <Facts {...props} />
     </aside>
   );
+}
+
+/** When a truck will probably come, and why the planner thinks so. */
+function Pickup({ t, language, playback, container }: Props) {
+  const info = playback.containers[container];
+  const cargo = playback.demo.day.cargo[container];
+  const middle = playback.pickupIn(container, 0.5);
+  const [early, late] = [0.1, 0.9].map((share) => playback.pickupIn(container, share) ?? 0);
+  if (!info || !cargo || middle === null || !yardSlot(playback, container)) return null;
+  const { model, quality } = playback.demo.knowledge;
+  const reasons = reasonsOf(model, info, cargo);
+  const percent = new Intl.NumberFormat(language, { style: 'percent', maximumFractionDigits: 0 });
+  const name = ({ feature, index }: Reason) => {
+    if (feature === 'receiver') return t('receiverName', { number: String(index + 1) });
+    if (feature === 'port') return nameOf(language, 'ports', index);
+    return nameOf(language, info.kind === 'reefer' ? 'fresh' : 'goods', index);
+  };
+  return (
+    <section className="pickup">
+      <h3>{t('pickup')}</h3>
+      <p className="number">{about(t, middle)}</p>
+      <p className="muted small number">
+        {t('pickupRange', { from: Math.round(early ?? 0), to: Math.round(late ?? 0) })}
+      </p>
+      <ul className="small">
+        {reasons.map((reason) => (
+          <li key={reason.feature}>
+            {t(reason.change > 0 ? 'reasonLater' : 'reasonSooner', {
+              name: name(reason),
+              percent: percent.format(Math.abs(reason.change)),
+            })}
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">
+        {t('pickupLearned', { count: quality.learnedFrom + quality.testedOn })}
+      </p>
+    </section>
+  );
+}
+
+function about(t: Translate, hours: number): string {
+  if (hours < 48) return t('aboutHours', { hours: Math.max(1, Math.round(hours)) });
+  return t('aboutDays', { days: Math.round(hours / 24) });
 }
 
 const STATES = { done: 'stateDone', current: 'stateCurrent', open: 'stateOpen' } as const;
@@ -107,7 +153,7 @@ function Facts({ t, language, playback, summary, container }: Props) {
     maximumFractionDigits: 1,
   });
   const slot = yardSlot(playback, container);
-  const hours = Math.max(0, Math.round(info.departsInHours - summary.time / 3600));
+  const hours = Math.max(0, Math.round(playback.leaves(container) - summary.time / 3600));
   const blocked = summary.yard.blockedBy.get(container) ?? 0;
   const empty = info.kind === 'empty';
   return (
@@ -124,12 +170,19 @@ function Facts({ t, language, playback, summary, container }: Props) {
             {nameOf(language, 'ports', cargo.port)}
           </Fact>
         )}
+        {cargo.receiver !== null && (
+          <Fact label={t('receiver')}>
+            {t('receiverName', { number: String(cargo.receiver + 1) })}
+          </Fact>
+        )}
         {playback.moveOf(container) === null && (
           <Fact label={t('position')} hint={slot ? t('positionHint') : undefined}>
             {restingText(t, playback, container)}
           </Fact>
         )}
-        {slot && <Fact label={t('departure')}>{t(`departure${info.departure}`, { hours })}</Fact>}
+        {slot && info.typicalHours === null && (
+          <Fact label={t('departure')}>{t(`departure${info.departure}`, { hours })}</Fact>
+        )}
         <Fact label={t('size')}>{t(`size${info.size}`)}</Fact>
         <Fact label={t('kind')}>{t(`kind${info.kind}`)}</Fact>
         <Fact label={t('weight')}>{tonnes.format(info.weightKg / 1000)} t</Fact>
