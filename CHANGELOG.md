@@ -4,6 +4,27 @@ All notable changes to KAIWERK are listed here.
 
 ## [Unreleased]
 
+## [0.2.0] - not released yet
+
+The planner no longer knows when trucks come. It learns it from past pickups.
+
+### Added
+- Forecast of pickup times by truck, learned from 6,000 simulated past pickups: usual time, goods, receiver, port of
+  origin and size. Tested on pickups that were left out while learning.
+- Expected pickup of a selected container with a range and the reasons.
+- "Pickup times" in the planning panel: error of the forecast, benefit on the whole day, goods and receivers.
+- Every suggestion shows the risk of an extra move, for the suggested position and for the one of the simple rule.
+- Fetched containers in the comparison of the plans.
+
+### Changed
+- Containers wait for a truck for different times, depending on goods and receiver. The simulated day has changed.
+- The planner rates the whole stack below and above, not only the next container, and prefers shorter ways of the crane.
+
+### Fixed
+- A decision could change a container that was already hanging on a quay crane.
+- 20-foot containers could take the last space for 40-foot containers in a nearly full block, which stopped the
+  calculation.
+
 ## [0.1.0] - 2026-12-25
 
 First version with a planner. It suggests storage positions, and a person decides.

@@ -32,6 +32,7 @@ positions that avoid extra moves, with a reason for every suggestion. A person d
 | **See the harbor move** | Ships berth, cranes unload them, trucks come and go. Moving containers and their targets glow and are linked by a line that shows the way. Everything else stays calm. |
 | **Follow every step** | Click a container to see its way through the port: unloading, storage, customs, release and pick-up, with times. Click a building to zoom in, and look into the customs area, the warehouse, the railway and the gate. |
 | **Suggest and explain** | Every storage suggestion comes with a reason, and a person accepts or rejects it. |
+| **Learn pickup times** | A terminal rarely knows when a truck fetches a container. KAIWERK learns it from past pickups, shows how sure it is and names the reasons. |
 | **Measure the benefit** | The same simulated day with and without the planner, compared by extra moves. |
 | **Local first** | Simulation and planning run on your computer, without an external service. |
 
@@ -48,6 +49,11 @@ red is an extra move.*
 ![Planning panel with a comparison and suggestions, two marked positions in the yard](docs/screenshots/s03-planning.png)
 
 *Planning – the suggested position is blue, the one of the simple rule is red. The table compares the whole day.*
+
+![Panel with the error of the forecast and goods sorted by days in the yard, on the left the expected pickup of a container](docs/screenshots/s04-pickups.png)
+
+*Pickup times – what was learned from past pickups on the right, and on the left when a truck is expected for the
+yellow container and why.*
 
 ![Terminal from above with quay, 26 blocks, railway, gates and halls](docs/screenshots/s02-top.png)
 
@@ -102,26 +108,46 @@ described in [apps/desktop/src/data](apps/desktop/src/data/README.md).
 
 ## How the planner works
 
-For every arriving container the planner rates all free positions in the yard. It uses what a terminal knows:
-where every container stands and when it is planned to leave. A position is good when
+For every arriving container the planner rates all free positions in the yard. It uses what a terminal knows: where
+every container stands, when ships and trains are planned, and when trucks are expected. A position is good when
 
-- the containers below leave later, with enough time in between, because ships and trucks are not punctual,
+- the containers below probably leave later, with enough time in between, because nobody is punctual,
 - it fits closely, so the good places stay free for others,
 - the crane of the block is free soon and the way is short.
 
-It is a calculation with fixed rules, not a trained model. It does not know in advance when customs picks a
-container or when a truck is late.
+The rating follows fixed rules. Only the expected pickup times are learned.
 
-Without the planner, a simple rule takes the lowest suitable stack in the block whose crane is free first. Six
-simulated days, each calculated with both, gave these results:
+### How pickup times are learned
 
-| Simulated day of 24 hours | Demo day | Six different days |
+The simulation knows when a truck comes, the planner does not. It learns from 6,000 past pickups, which are
+simulated as well. The model is a table of factors: a usual time, multiplied by one factor each for the goods, the
+receiver, the port of origin and the size of the container. This was chosen because every forecast can be explained
+in one sentence, and because it gives the same result on every computer. A container that has already waited for a
+long time is expected to wait longer, and the forecast is renewed every hour.
+
+| Tested on 1,200 pickups that were left out while learning | Average error |
+|---|---|
+| The same average time for all containers | 61 h |
+| Learned factors | 36 h |
+
+A large part of the remaining error is chance. The simulated receivers do not come at a fixed time either.
+
+### What it brings
+
+Without the planner, a simple rule takes the lowest suitable stack in the block whose crane is free first. The demo
+day and 19 other simulated days were each calculated with both:
+
+| Simulated day of 24 hours | Demo day | 19 other days |
 |---|---|---|
-| Extra moves per 100 fetched containers | 83 → 72 | 11 to 14 % fewer |
-| Containers in the way at the end of the day | 4,482 → 2,763 | 34 to 40 % fewer |
+| Extra moves per 100 fetched containers | 86 → 74 | 10 to 13 % fewer |
+| Containers in the way at the end of the day | 4,803 → 3,304 | 26 to 33 % fewer |
 
-On the first day most extra moves are caused by containers that already stood in the yard, so the larger part of the
-benefit follows later. These are results of the simulation and no promise for a real terminal.
+Most of this comes from the planner itself. Compared with a planner that expects every truck after the same average
+time, learning leaves 5 to 7 % fewer containers in the way, but saves only about 1 % of the extra moves on the first
+day. With exact pickup times, the number in the way would fall by about another 11 %.
+
+Version 0.1.0 assumed exact pickup times and a different simulated day, so its figures cannot be compared with these.
+These are results of the simulation and no promise for a real terminal.
 
 ## Ship models
 
@@ -140,7 +166,7 @@ fit below the Köhlbrand bridge on the way to Altenwerder.
 
 ```mermaid
 flowchart LR
-  core["Rust core<br/>terminal model, planner and simulated day"] --> shell["Tauri 2 shell"]
+  core["Rust core<br/>terminal model, forecast, planner and simulated day"] --> shell["Tauri 2 shell"]
   shell --> ui["React interface"]
   ui --> scene["Three.js scene"]
 ```
@@ -159,7 +185,7 @@ flowchart LR
 - [x] Sprint 1: explore the terminal in 3D
 - [x] Sprint 2: play a simulated day with ships, trucks and cranes
 - [x] Sprint 3: storage suggestions with a measured comparison (v0.1.0)
-- [ ] Sprint 4: learn pickup times
+- [x] Sprint 4: learn pickup times (v0.2.0)
 - [ ] Sprint 5: crane maintenance
 - [ ] Sprint 6: energy optimization
 - [ ] Sprint 7: load other terminals from a file
