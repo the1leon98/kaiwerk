@@ -3,12 +3,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
-use kaiwerk_core::demo::{DEMO_SEED, demo_yard};
+use kaiwerk_core::demo::{DEMO_SEED, demo_day, demo_yard};
+use kaiwerk_core::forecast::{LEARNED, UNLEARNED};
 use kaiwerk_core::geometry::{Geometry, Point};
 use kaiwerk_core::journey::{Check, STAGES, Stage, Trade};
 use kaiwerk_core::planner::Decision;
 use kaiwerk_core::simulation::traffic::{Build, Footprint, footprints, pose};
 use kaiwerk_core::simulation::{Arrival, Day, Key, MoveKind, Place, Tally, simulate};
+use kaiwerk_core::snapshot::ContainerView;
 use kaiwerk_core::{ContainerSize, Yard};
 
 type Simulated = (Yard, Day);
@@ -23,7 +25,7 @@ fn day(seed: u64, hours: u16) -> Arc<Simulated> {
 
 fn simulated(seed: u64, hours: u16) -> Simulated {
     let yard = demo_yard(seed).unwrap();
-    let day = simulate(&yard, seed, hours, &[]);
+    let day = simulate(&yard, seed, hours, &[], &LEARNED.model);
     (yard, day)
 }
 
@@ -589,7 +591,13 @@ fn planned(seed: u64) -> Arc<Simulated> {
     let known = Arc::clone(DAYS.lock().unwrap().entry(seed).or_default());
     Arc::clone(known.get_or_init(|| {
         let yard = demo_yard(seed).unwrap();
-        let day = simulate(&yard, seed, 24, &[decision(0.0, None, true)]);
+        let day = simulate(
+            &yard,
+            seed,
+            24,
+            &[decision(0.0, None, true)],
+            &LEARNED.model,
+        );
         Arc::new((yard, day))
     }))
 }
@@ -625,7 +633,7 @@ fn the_planner_saves_extra_moves() {
 fn both_plans_get_the_same_cargo() {
     let (without, with) = (day(DEMO_SEED, 24), planned(DEMO_SEED));
     let cargo = |day: &Day| -> HashMap<String, _> {
-        let values = |a: &Arrival| (a.size, a.kind, a.weight_kg, a.departure, a.departs_in_hours);
+        let values = |a: &Arrival| (a.size, a.kind, a.weight_kg, a.departure, a.typical_hours);
         let list = day.arrivals.iter();
         list.map(|a| (a.id.as_str().to_owned(), values(a)))
             .collect()
@@ -644,7 +652,13 @@ fn both_plans_get_the_same_cargo() {
 fn a_decision_does_not_change_the_past() {
     let from = 5400.0;
     let before = day(DEMO_SEED, 2);
-    let after = simulate(&before.0, DEMO_SEED, 2, &[decision(from, None, true)]);
+    let after = simulate(
+        &before.0,
+        DEMO_SEED,
+        2,
+        &[decision(from, None, true)],
+        &LEARNED.model,
+    );
     let past = |day: &Day| -> Vec<String> {
         let started = day.moves.iter().filter(|item| item.start() < from);
         started.map(|item| format!("{item:?}")).collect()
@@ -700,35 +714,62 @@ fn one_container_can_be_decided_alone() {
     };
     assert_eq!(slot_of(undecided), suggestion.simple.slot);
     let accepted = [decision(0.0, Some(id), true)];
-    let day = simulate(yard, DEMO_SEED, 2, &accepted);
+    let day = simulate(yard, DEMO_SEED, 2, &accepted, &LEARNED.model);
     assert_eq!(slot_of(&day), suggestion.planned.slot);
     // The decision for one container is stronger than the one for all.
     let rejected = [
         decision(0.0, Some(id), false),
         decision(suggestion.at, None, true),
     ];
-    let day = simulate(yard, DEMO_SEED, 2, &rejected);
+    let day = simulate(yard, DEMO_SEED, 2, &rejected, &LEARNED.model);
     assert_eq!(slot_of(&day), suggestion.simple.slot);
 }
 
 #[test]
 fn suggestions_avoid_an_extra_move() {
-    let (yard, day) = &*day(DEMO_SEED, 24);
-    let leaves = |container: usize| match container.checked_sub(yard.containers().len()) {
-        Some(index) => day.arrivals[index].departs_in_hours,
-        None => yard.containers()[container].departs_in_hours,
-    };
+    let (_, day) = &*day(DEMO_SEED, 24);
     assert!(day.suggestions.len() > 500);
     assert!(day.suggestions.is_sorted_by(|a, b| a.at <= b.at));
     for suggestion in &day.suggestions {
-        let own = leaves(suggestion.container);
-        assert!(suggestion.simple.below_leaves.unwrap() < own);
-        assert!(
-            suggestion
-                .planned
-                .below_leaves
-                .is_none_or(|first| first >= own)
+        assert!(suggestion.simple.risk > suggestion.planned.risk);
+        assert!(suggestion.simple.below_leaves.is_some());
+        assert_eq!(
+            suggestion.planned.below_leaves.is_none(),
+            suggestion.planned.risk == 0.0
         );
         assert!(!suggestion.accepted);
+    }
+}
+
+/// The planner may only use forecasts. A day with learned times must be better than one with
+/// the same average time for all, on days that were not used to choose any constant.
+#[test]
+fn learned_pickup_times_leave_fewer_containers_in_the_way() {
+    let ways = [DEMO_SEED, 11, 12].map(|seed| {
+        let all = [decision(0.0, None, true)];
+        let (yard, learned) = &*planned(seed);
+        let average = simulate(yard, seed, 24, &all, &UNLEARNED);
+        (learned.tally().in_the_way, average.tally().in_the_way)
+    });
+    let learned: usize = ways.iter().map(|way| way.0).sum();
+    let average: usize = ways.iter().map(|way| way.1).sum();
+    assert!(learned * 100 < average * 97, "{ways:?}");
+}
+
+/// Everything the interface gets about an import container on a truck is a forecast.
+#[test]
+fn the_real_pickup_time_stays_hidden() {
+    let demo = demo_day(DEMO_SEED, 2).unwrap();
+    let views = &demo.start.containers;
+    let unknown = views.iter().zip(&demo.day.departures);
+    let unknown: Vec<_> = unknown
+        .filter(|(view, _)| view.typical_hours.is_some())
+        .collect();
+    let shown = |view: &ContainerView| view.container.departs_in_hours;
+    let exact = unknown.iter().filter(|(view, real)| shown(view) == **real);
+    assert!(unknown.len() > 500);
+    assert!(exact.count() * 20 < unknown.len());
+    for (view, real) in views.iter().zip(&demo.day.departures) {
+        assert!(view.typical_hours.is_some() || shown(view) == *real);
     }
 }

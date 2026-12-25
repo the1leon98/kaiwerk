@@ -120,6 +120,8 @@ pub struct Cargo {
     pub check: Check,
     pub goods: u32,
     pub port: u32,
+    /// Known for import containers that a truck fetches.
+    pub receiver: Option<u32>,
     pub steps: Vec<(usize, Option<i64>)>,
 }
 
@@ -131,6 +133,7 @@ pub struct Record {
     pub check: Check,
     pub goods: u32,
     pub port: u32,
+    pub receiver: Option<u32>,
     pub departure: Departure,
     times: Vec<(Stage, f64)>,
 }
@@ -143,6 +146,7 @@ impl Record {
             check: Check::None,
             goods,
             port,
+            receiver: None,
             departure,
             times: Vec::new(),
         }
@@ -210,6 +214,7 @@ impl Record {
             check: self.check,
             goods: self.goods,
             port: self.port,
+            receiver: self.receiver,
             steps,
         }
     }

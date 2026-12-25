@@ -139,17 +139,15 @@ impl Yard {
         free
     }
 
-    /// Containers above `container` that leave later and must be moved out of the way.
-    pub fn blockers<'a>(&'a self, container: &'a Container) -> impl Iterator<Item = &'a Container> {
+    /// Containers above `container`, from bottom to top.
+    pub fn above<'a>(&'a self, container: &'a Container) -> impl Iterator<Item = &'a Container> {
         let tiers = self.layout.blocks[usize::from(container.slot.block)].tiers;
-        (container.slot.tier + 1..tiers)
-            .map_while(move |tier| {
-                self.at(Slot {
-                    tier,
-                    ..container.slot
-                })
+        (container.slot.tier + 1..tiers).map_while(move |tier| {
+            self.at(Slot {
+                tier,
+                ..container.slot
             })
-            .filter(move |above| above.departs_in_hours > container.departs_in_hours)
+        })
     }
 }
 

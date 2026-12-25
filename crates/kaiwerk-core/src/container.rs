@@ -4,6 +4,7 @@ use serde::Serialize;
 use std::fmt;
 
 use crate::layout::Slot;
+use crate::pickup::Waiting;
 
 /// Container number with a check digit as defined by ISO 6346, e.g. `KWDU1234565`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -112,8 +113,11 @@ pub struct Container {
     pub kind: ContainerKind,
     pub weight_kg: u32,
     pub departure: Departure,
-    /// Hours from now until the planned departure.
+    /// Hours from now until it really leaves. Nobody knows this for a container with `pickup`.
     pub departs_in_hours: u16,
+    /// Set if the receiver decides when a truck comes.
+    #[serde(skip)]
+    pub pickup: Option<Waiting>,
     /// Position in the yard. For 40-foot containers this is the lower of the two bays.
     pub slot: Slot,
 }

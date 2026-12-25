@@ -3,6 +3,9 @@
 use crate::container::{ContainerKind, ContainerSize};
 use crate::layout::{Slot, TerminalLayout};
 
+/// 20-foot containers do not start new stacks on the ground if fewer places are left for 40 feet.
+const KEEP: u32 = 20;
+
 /// The next free place of a stack that is not full.
 pub struct FreePlace<'a> {
     pub slot: Slot,
@@ -71,6 +74,13 @@ impl Stacks {
         used as f64 / f64::from(info.capacity_teu())
     }
 
+    /// Whether a 20-foot container in this empty bay takes away a place for 40 feet.
+    fn starts_pair(&self, block: u16, bay: u16, row: u16) -> bool {
+        let info = &self.layout.blocks[usize::from(block)];
+        let other = bay ^ 1;
+        other < info.bays && self.stacks[self.index(block, other, row)].is_empty()
+    }
+
     /// Calls `visit` for every place in a block where the container may stand.
     pub fn places<'a>(
         &'a self,
@@ -83,6 +93,7 @@ impl Stacks {
     ) {
         let info = &self.layout.blocks[usize::from(block)];
         let step = size.bays();
+        let crowded = step == 1 && self.space(block, ContainerSize::Forty, sizes) <= KEEP;
         for bay in (0..=info.bays - step).step_by(usize::from(step)) {
             if kind == ContainerKind::Reefer && !info.has_power(bay) {
                 continue;
@@ -96,7 +107,8 @@ impl Stacks {
                 let tier = stack.len() as u16;
                 let fits = match stack.last() {
                     Some(&below) => sizes[below] == size,
-                    None => step == 1 || self.stacks[self.index(block, bay + 1, row)].is_empty(),
+                    None if step == 1 => !(crowded && self.starts_pair(block, bay, row)),
+                    None => self.stacks[self.index(block, bay + 1, row)].is_empty(),
                 };
                 if fits && tier < info.tiers {
                     let slot = Slot {

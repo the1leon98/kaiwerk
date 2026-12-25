@@ -421,7 +421,7 @@ impl Simulator<'_> {
         } = self.customs_jobs[index];
         let from = self.area(tractor, turn);
         let mut keys = Vec::new();
-        let depot = self.depot(container);
+        let depot = self.depot();
         let place = self.bring_to_yard(container, tractor, &mut keys, depot, (now, now));
         let left = keys[0].t;
         self.busy_tractors[tractor] = false;
@@ -656,7 +656,10 @@ impl Simulator<'_> {
 
     /// Invents the past of a container that is in the yard when the day starts.
     pub(super) fn past(&mut self, index: usize, container: &Container) {
-        let stored = -self.rng.seconds(9 * 3600, 80 * 3600);
+        let stored = -match container.pickup {
+            Some(waiting) => f64::from(waiting.hours) * HOUR,
+            None => self.rng.seconds(9 * 3600, 80 * 3600),
+        };
         let leaves = f64::from(container.departs_in_hours) * HOUR;
         let origin = self.records[index].origin;
         let trade = self.records[index].trade;

@@ -1,11 +1,13 @@
 //! Chooses positions in the yard so that few containers have to be moved out of the way later.
 //!
 //! The planner only knows what a terminal knows: which container stands where and when it is
-//! planned to leave. It does not know the hours in which customs or a truck change that plan.
+//! planned to leave. For containers that a truck fetches it only has a forecast. It does not
+//! know the hours in which customs or a truck change that plan.
 
 use serde::{Deserialize, Serialize};
 
 use crate::container::{ContainerKind, ContainerSize};
+use crate::forecast::Expected;
 use crate::layout::Slot;
 use crate::stacks::Stacks;
 
@@ -20,6 +22,8 @@ const SOONER: f64 = 8.0;
 /// Ships, trains and trucks are not punctual. The risk of an extra move falls to a quarter
 /// when the container below leaves this many hours later.
 const DELAY: f64 = 20.0;
+/// The same for forecasts, as a share of their spread.
+const DOUBT: f64 = 1.5;
 /// Per hour between two departures. A tight fit keeps the good places for other containers.
 const LOOSE: f64 = 5.0;
 /// An empty stack counts like a departure that is this many hours later.
@@ -27,8 +31,9 @@ const EMPTY_STACK: f64 = 70.0;
 const LONGEST_GAP: f64 = 100.0;
 /// A place with a power connection for a container that does not need it.
 const WASTED_POWER: f64 = 900.0;
-/// Time a crane needs per bay.
-const PER_BAY: f64 = 2.2;
+/// A crane needs 2.2 seconds per bay. It drives there and back, and all its later jobs wait
+/// meanwhile, therefore a longer way counts more.
+const PER_BAY: f64 = 12.0;
 
 /// What a person decided about the suggestions of the planner.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -61,8 +66,10 @@ pub fn is_accepted(decisions: &[Decision], container: &str, now: f64) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct Position {
     pub slot: Slot,
-    /// Planned departure of the first container below, in hours from the start of the day.
+    /// Expected departure of the first container below, in hours from the start of the day.
     pub below_leaves: Option<u16>,
+    /// Chance that the new container has to be moved because one below leaves first.
+    pub risk: f64,
 }
 
 /// One new container for which the planner knows a better position than the simple rule.
@@ -72,6 +79,8 @@ pub struct Suggestion {
     pub container: usize,
     /// Time at which the position has to be fixed.
     pub at: f64,
+    /// Expected departure of the container in hours from the start of the day.
+    pub leaves: u16,
     pub planned: Position,
     pub simple: Position,
     /// Whether the planned position was used.
@@ -83,21 +92,32 @@ pub struct Suggestion {
 pub struct Load {
     pub size: ContainerSize,
     pub kind: ContainerKind,
-    /// Planned departure in hours from the start of the day.
-    pub leaves: u16,
+    /// Hours from the start of the day.
+    pub leaves: Expected,
     /// Current time in hours. Whatever should have left before can leave at any moment.
     pub now: f64,
 }
 
-/// Risk that a container has to be moved because one below leaves first.
-fn risk(load: Load, first: u16) -> f64 {
-    let gap = f64::from(first).max(load.now) - f64::from(load.leaves).max(load.now);
-    if gap < 0.0 {
-        1.0
-    } else {
-        let rest = DELAY / (DELAY + gap);
+/// Risk that a container has to be moved because `below` leaves first.
+fn risk_of(load: Load, below: Expected) -> f64 {
+    let gap = below.leaves.max(load.now) - load.leaves.leaves.max(load.now);
+    let (own, other) = (load.leaves.spread, below.spread);
+    let doubt = DOUBT * (own * own + other * other).sqrt();
+    let rest = |width: f64| {
+        let rest = width / (width + gap.abs()).max(1e-9);
         0.5 * rest * rest
+    };
+    if gap < 0.0 {
+        1.0 - rest(doubt)
+    } else {
+        rest(DELAY + doubt)
     }
+}
+
+/// Risk that a container has to be moved because any container of the stack leaves first.
+pub fn risk(load: Load, stack: &[usize], leaves: &[Expected]) -> f64 {
+    let stays = |&container: &usize| 1.0 - risk_of(load, leaves[container]);
+    1.0 - stack.iter().map(stays).product::<f64>()
 }
 
 /// Best position in a block and its loss.
@@ -108,7 +128,7 @@ pub fn best_slot(
     load: Load,
     avoid: Option<Slot>,
     sizes: &[ContainerSize],
-    leaves: &[u16],
+    leaves: &[Expected],
 ) -> Option<(f64, Slot)> {
     let mut best: Option<(f64, Slot)> = None;
     stacks.places(block, load.size, load.kind, avoid, sizes, |place| {
@@ -119,9 +139,9 @@ pub fn best_slot(
         loss += match first_departure(place.stack, leaves) {
             None => EMPTY_STACK * LOOSE,
             Some(first) => {
-                let gap = f64::from(first.saturating_sub(load.leaves)).min(LONGEST_GAP);
-                let wait = (f64::from(first) - load.now).clamp(0.0, LONGEST_GAP);
-                gap * LOOSE + risk(load, first) * (EXTRA_MOVE - wait * SOONER)
+                let gap = (first - load.leaves.leaves).clamp(0.0, LONGEST_GAP);
+                let wait = (first - load.now).clamp(0.0, LONGEST_GAP);
+                gap * LOOSE + risk(load, place.stack, leaves) * (EXTRA_MOVE - wait * SOONER)
             }
         };
         if best.is_none_or(|(other, _)| loss < other) {
@@ -131,8 +151,9 @@ pub fn best_slot(
     best
 }
 
-pub fn first_departure(stack: &[usize], leaves: &[u16]) -> Option<u16> {
-    stack.iter().map(|&container| leaves[container]).min()
+pub fn first_departure(stack: &[usize], leaves: &[Expected]) -> Option<f64> {
+    let hours = stack.iter().map(|&container| leaves[container].leaves);
+    hours.min_by(f64::total_cmp)
 }
 
 #[cfg(test)]
@@ -172,9 +193,10 @@ mod tests {
         let load = Load {
             size: ContainerSize::Forty,
             kind: ContainerKind::Standard,
-            leaves: 10,
+            leaves: Expected::planned(10),
             now: 5.0,
         };
+        let risk = |load, hours| risk_of(load, Expected::planned(hours));
         assert!(risk(load, 9) > risk(load, 10));
         assert!(risk(load, 10) > risk(load, 30));
         // Both are late, so nobody knows which one is fetched first.

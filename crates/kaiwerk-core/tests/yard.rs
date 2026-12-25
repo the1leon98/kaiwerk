@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use kaiwerk_core::demo::{DEMO_SEED, demo_layout, demo_yard};
+use kaiwerk_core::forecast::LEARNED;
 use kaiwerk_core::{
     Block, BlockKind, Container, ContainerId, ContainerKind, ContainerSize, Departure, Slot,
     TerminalLayout, TerminalSnapshot, Yard, YardError,
@@ -29,6 +30,7 @@ fn container(serial: u32, size: ContainerSize, bay: u16, tier: u16, hours: u16) 
         weight_kg: 10_000,
         departure: Departure::Truck,
         departs_in_hours: hours,
+        pickup: None,
         slot: Slot {
             block: 0,
             bay,
@@ -144,7 +146,7 @@ fn counts_only_containers_above_that_leave_later() {
         ],
     )
     .unwrap();
-    let counts: Vec<u16> = TerminalSnapshot::simulated(&yard)
+    let counts: Vec<u16> = TerminalSnapshot::simulated(&yard, &LEARNED.model)
         .containers
         .iter()
         .map(|view| view.blocked_by)
@@ -160,7 +162,8 @@ fn same_departure_time_does_not_block() {
         vec![container(1, Twenty, 0, 0, 7), container(2, Twenty, 0, 1, 7)],
     )
     .unwrap();
-    assert_eq!(yard.blockers(&yard.containers()[0]).count(), 0);
+    let start = TerminalSnapshot::simulated(&yard, &LEARNED.model);
+    assert_eq!(start.containers[0].blocked_by, 0);
 }
 
 #[test]
@@ -174,8 +177,12 @@ fn demo_yard_is_valid_for_many_seeds() {
 
 #[test]
 fn demo_yard_is_reproducible_and_realistically_filled() {
-    let json =
-        |seed| serde_json::to_string(&TerminalSnapshot::simulated(&demo_yard(seed).unwrap()));
+    let json = |seed| {
+        serde_json::to_string(&TerminalSnapshot::simulated(
+            &demo_yard(seed).unwrap(),
+            &LEARNED.model,
+        ))
+    };
     assert_eq!(json(DEMO_SEED).unwrap(), json(DEMO_SEED).unwrap());
     assert_ne!(json(1).unwrap(), json(2).unwrap());
 
