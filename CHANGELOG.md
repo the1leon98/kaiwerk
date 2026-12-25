@@ -4,7 +4,7 @@ All notable changes to KAIWERK are listed here.
 
 ## [Unreleased]
 
-## [0.1.0]
+## [0.1.0] - 2026-12-25
 
 First version with a planner. It suggests storage positions, and a person decides.
 
